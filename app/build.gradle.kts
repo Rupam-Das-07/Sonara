@@ -130,6 +130,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.webkit)
     implementation(libs.newpipe.extractor)
+    // Reuse the exact parser already supplied by NewPipe 0.26.5 at runtime.
+    compileOnly(libs.newpipe.nanojson)
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     testImplementation(libs.junit)

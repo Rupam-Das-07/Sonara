@@ -8,6 +8,8 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.example.sonara.domain.model.AudioQuality
 import com.example.sonara.domain.model.StreamInfo
+import com.example.sonara.domain.model.SelectedAudioStream
+import com.example.sonara.playback.client.ResolvedStreamMetadataRegistry
 import com.example.sonara.domain.ports.StreamResolverPort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -41,7 +43,8 @@ class RefreshingDataSourceTest {
 
     private class FakeStreamResolver(
         var freshStreamUrl: String = "https://cf-media.sndcdn.com/fresh.m3u8",
-        var refreshFailure: Exception? = null
+        var refreshFailure: Exception? = null,
+        val selectedStream: SelectedAudioStream? = null
     ) : StreamResolverPort {
         val refreshCalls = AtomicInteger(0)
         val refreshedTrackIds = mutableListOf<String>()
@@ -65,7 +68,9 @@ class RefreshingDataSourceTest {
                 StreamInfo(
                     trackId = trackId,
                     streamUrl = freshStreamUrl,
-                    provider = if (trackId.startsWith("sc:")) "soundcloud" else "youtube"
+                    provider = if (trackId.startsWith("sc:")) "soundcloud" else "youtube",
+                    bitrateKbps = selectedStream?.bitrateKbps ?: 160,
+                    selectedStream = selectedStream
                 )
             )
         }
@@ -82,6 +87,116 @@ class RefreshingDataSourceTest {
             dataSpec,
             ByteArray(0)
         )
+    }
+
+    @Test fun `expiry fallback replaces descriptor only for the original active playback URI`() {
+        val original = "https://test/old"
+        val descriptor = SelectedAudioStream("b".repeat(64), "140", "aac", "audio/mp4", true, 130)
+        val initial = DataSpec.Builder().setUri(CustomTestUri(original)).setKey("auto").build()
+        var attempts = 0
+        val upstream = FakeUpstreamDataSource { spec ->
+            if (attempts++ == 0) throw createInvalidResponseException(410, spec)
+            1024
+        }
+        val resolver = FakeStreamResolver("https://test/fresh?stream_identity=${descriptor.identity}", selectedStream = descriptor)
+        try {
+            val source = RefreshingDataSource(upstream, resolver) { CustomTestUri(it) }
+            assertEquals(1024, source.open(initial))
+            val replaced = ResolvedStreamMetadataRegistry.get("auto", original)
+            assertEquals(descriptor, replaced?.selectedStream)
+            assertEquals(130, replaced?.nominalBitrateKbps)
+            org.junit.Assert.assertNull(ResolvedStreamMetadataRegistry.get("auto", "https://test/another"))
+        } finally {
+            ResolvedStreamMetadataRegistry.clear()
+        }
+    }
+
+    @Test fun `bound fallback cannot mix a new representation into an already read stream`() {
+        val initial = DataSpec.Builder().setUri(CustomTestUri("https://test/play?stream_identity=${"a".repeat(64)}"))
+            .setKey("auto").setPosition(1024).build()
+        val descriptor = SelectedAudioStream("b".repeat(64), "140", "aac", "audio/mp4", true, 130)
+        val upstream = FakeUpstreamDataSource { throw createInvalidResponseException(410, it) }
+        val resolver = FakeStreamResolver("https://test/fresh?stream_identity=${descriptor.identity}", selectedStream = descriptor)
+        try {
+            RefreshingDataSource(upstream, resolver) { CustomTestUri(it) }.open(initial)
+            fail("Must not append different stream bytes")
+        } catch (expected: IOException) {
+            assertTrue(expected.message.orEmpty().contains("replay required"))
+        }
+        assertEquals(1, upstream.openedSpecs.size)
+        assertEquals(1, resolver.refreshCalls.get())
+    }
+
+    @Test
+    fun `bound fallback at position zero successfully accepts refreshed stream with new identity`() {
+        val initialUri = "https://test/play?stream_identity=${"a".repeat(64)}"
+        val initialSpec = DataSpec.Builder()
+            .setUri(CustomTestUri(initialUri))
+            .setKey("auto")
+            .setPosition(0)
+            .build()
+        val newDescriptor = SelectedAudioStream("b".repeat(64), "140", "aac", "audio/mp4", true, 130)
+        var attempts = 0
+        val upstream = FakeUpstreamDataSource { spec ->
+            if (attempts++ == 0) throw createInvalidResponseException(403, spec)
+            2048L
+        }
+        val resolver = FakeStreamResolver(
+            freshStreamUrl = "https://test/fresh?stream_identity=${newDescriptor.identity}",
+            selectedStream = newDescriptor
+        )
+        try {
+            val dataSource = RefreshingDataSource(upstream, resolver) { CustomTestUri(it) }
+            val bytes = dataSource.open(initialSpec)
+            assertEquals(2048L, bytes)
+            assertEquals(1, resolver.refreshCalls.get())
+            assertEquals(2, upstream.openedSpecs.size)
+            assertEquals("https://test/fresh?stream_identity=${newDescriptor.identity}", upstream.openedSpecs[1].uri.toString())
+            val replaced = ResolvedStreamMetadataRegistry.get("auto", initialUri)
+            assertEquals(newDescriptor, replaced?.selectedStream)
+        } finally {
+            ResolvedStreamMetadataRegistry.clear()
+        }
+    }
+
+    @Test
+    fun `mid-stream expiry at position greater than zero strictly fails closed with replay required and preserves cause`() {
+        val initialSpec = DataSpec.Builder()
+            .setUri(CustomTestUri("https://test/play?stream_identity=${"a".repeat(64)}"))
+            .setKey("auto")
+            .setPosition(2048L)
+            .build()
+        val newDescriptor = SelectedAudioStream("b".repeat(64), "140", "aac", "audio/mp4", true, 130)
+        val upstream = FakeUpstreamDataSource { spec ->
+            throw createInvalidResponseException(403, spec)
+        }
+        val resolver = FakeStreamResolver(
+            freshStreamUrl = "https://test/fresh?stream_identity=${newDescriptor.identity}",
+            selectedStream = newDescriptor
+        )
+        try {
+            RefreshingDataSource(upstream, resolver) { CustomTestUri(it) }.open(initialSpec)
+            fail("Must not allow stream substitution at position > 0")
+        } catch (expected: IOException) {
+            assertEquals("Selected stream changed after playback began; replay required", expected.message)
+            assertTrue(expected.cause is HttpDataSource.InvalidResponseCodeException)
+            assertEquals(403, (expected.cause as HttpDataSource.InvalidResponseCodeException).responseCode)
+        }
+        assertEquals(1, upstream.openedSpecs.size)
+        assertEquals(1, resolver.refreshCalls.get())
+    }
+
+    @Test fun `bound recovery rejects an unbound replacement before it can read legacy cached bytes`() {
+        val initial = DataSpec.Builder().setUri(CustomTestUri("https://test/play?stream_identity=${"a".repeat(64)}"))
+            .setKey("auto").build()
+        val upstream = FakeUpstreamDataSource { throw createInvalidResponseException(410, it) }
+        try {
+            RefreshingDataSource(upstream, FakeStreamResolver("https://test/legacy")) { CustomTestUri(it) }.open(initial)
+            fail("Must not reuse an unbound cache entry")
+        } catch (expected: IOException) {
+            assertTrue(expected.message.orEmpty().contains("matching URL descriptor"))
+        }
+        assertEquals(1, upstream.openedSpecs.size)
     }
 
     @Test

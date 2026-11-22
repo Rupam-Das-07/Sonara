@@ -42,7 +42,19 @@ class SoundcloudDownloadRestrictionTest {
         override suspend fun getDownloadedRecords(): List<DownloadEntity> = emptyList()
         override suspend fun insertOrUpdate(download: DownloadEntity) { insertedEntities.add(download) }
         override suspend fun updateProgress(trackId: String, downloadedBytes: Long, totalBytes: Long, status: String) {}
-        override suspend fun updateFileInfo(trackId: String, localFilePath: String, mimeType: String, quality: String) {}
+        override suspend fun updateFileInfo(trackId: String, localFilePath: String, mimeType: String, quality: String, container: String) {}
+        override suspend fun updateVideoFileInfo(
+            trackId: String,
+            localFilePath: String,
+            mimeType: String,
+            quality: String,
+            mediaType: String,
+            resolutionHeight: Int?,
+            frameRate: Int?,
+            videoCodec: String?,
+            audioCodec: String?,
+            container: String
+        ) {}
         override suspend fun updateFileInfoLegacy(trackId: String, localFilePath: String, mimeType: String) {}
         override suspend fun markCompleted(trackId: String, completedAt: Long, status: String) {}
         override suspend fun markFailed(trackId: String, reason: String?, status: String) {}

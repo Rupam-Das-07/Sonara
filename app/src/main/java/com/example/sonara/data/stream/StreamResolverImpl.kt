@@ -1,6 +1,7 @@
 package com.example.sonara.data.stream
 
 import android.util.Log
+import com.example.sonara.core.error.SonaraException
 import com.example.sonara.data.remote.backend.SonaraBackendClient
 import com.example.sonara.data.remote.extractor.SoundcloudTrackExtractor
 import com.example.sonara.domain.model.AudioQuality
@@ -8,11 +9,12 @@ import com.example.sonara.domain.model.StreamInfo
 import com.example.sonara.domain.model.soundcloud.SoundcloudSourceIdentity
 import com.example.sonara.domain.ports.SoundcloudTrackExtractionPort
 import com.example.sonara.domain.ports.StreamResolverPort
+import com.example.sonara.domain.ports.YoutubeAudioExtractionPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -31,7 +33,9 @@ import kotlinx.coroutines.withContext
 class StreamResolverImpl(
     private val backendClient: SonaraBackendClient = SonaraBackendClient(),
     private val soundcloudExtractor: SoundcloudTrackExtractionPort = SoundcloudTrackExtractor(),
-    nowProvider: () -> Long = { System.currentTimeMillis() }
+    private val youtubeAudioExtractor: YoutubeAudioExtractionPort? = null,
+    nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : StreamResolverPort {
 
     companion object {
@@ -65,7 +69,6 @@ class StreamResolverImpl(
     )
     /** Guards the in-flight registry and cache invalidation generation. */
     private val stateLock = Any()
-    private val inFlightMutex = Mutex()
     private val inFlightRequests = HashMap<String, CompletableDeferred<Result<StreamInfo>>>()
     private var cacheGeneration = 0L
 
@@ -87,34 +90,49 @@ class StreamResolverImpl(
         title: String,
         artist: String,
         durationSeconds: Int
-    ): Result<StreamInfo> = withContext(Dispatchers.IO) {
+    ): Result<StreamInfo> = withContext(ioDispatcher) {
         if (trackId.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("trackId cannot be blank"))
         }
 
         val qualityKey = qualityKeyFor(quality)
+        // SoundCloud playback requires a fresh provider availability check. A previously resolved
+        // URL (including a lookahead result) must not outlive that decision. Keep in-flight sharing,
+        // but retain the existing stream cache only for the unchanged backend/YouTube path.
+        val isSoundcloud = SoundcloudSourceIdentity.isSoundcloudTrackId(trackId.trim())
         val cacheKey = "$trackId:$qualityKey"
-        val cached = streamCache.getFresh(cacheKey)
+        val cached = if (isSoundcloud) null else streamCache.getFresh(cacheKey)
         if (cached != null) {
             Log.d(TAG, "Stream cache hit for key=$cacheKey (0ms resolution)")
             return@withContext Result.success(cached)
         }
 
         // Atomic leader-follower in-flight deduplication
-        val registration = inFlightMutex.withLock {
-            synchronized(stateLock) {
-                val cachedInside = streamCache.getFresh(cacheKey)
-                if (cachedInside != null) {
-                    return@synchronized ResolutionRegistration(false, null, cachedInside, cacheGeneration)
-                }
-                val existing = inFlightRequests[cacheKey]
-                if (existing != null) {
-                    ResolutionRegistration(false, existing, null, cacheGeneration)
-                } else {
-                    val newDeferred = CompletableDeferred<Result<StreamInfo>>()
-                    inFlightRequests[cacheKey] = newDeferred
-                    ResolutionRegistration(true, newDeferred, null, cacheGeneration)
-                }
+        fun register(): ResolutionRegistration = synchronized(stateLock) {
+            val cachedInside = if (isSoundcloud) null else streamCache.getFresh(cacheKey)
+            if (cachedInside != null) {
+                return@synchronized ResolutionRegistration(false, null, cachedInside, cacheGeneration)
+            }
+            val existing = inFlightRequests[cacheKey]
+            if (existing != null) {
+                ResolutionRegistration(false, existing, null, cacheGeneration)
+            } else {
+                val newDeferred = CompletableDeferred<Result<StreamInfo>>()
+                inFlightRequests[cacheKey] = newDeferred
+                ResolutionRegistration(true, newDeferred, null, cacheGeneration)
+            }
+        }
+
+        var registration = register()
+        while (!registration.isLeader && registration.cachedResult == null) {
+            try {
+                Log.d(TAG, "Joining in-flight stream resolution for key=$cacheKey")
+                return@withContext registration.deferred!!.await()
+            } catch (cancelled: CancellationException) {
+                // A cancelled caller still stops here. A live follower retries when only the
+                // speculative leader was cancelled; registration elects exactly one new leader.
+                ensureActive()
+                registration = register()
             }
         }
 
@@ -123,27 +141,28 @@ class StreamResolverImpl(
             return@withContext Result.success(registration.cachedResult)
         }
 
-        if (!registration.isLeader) {
-            Log.d(TAG, "Joining in-flight stream resolution for key=$cacheKey")
-            return@withContext registration.deferred!!.await()
-        }
-
         val deferred = registration.deferred!!
 
         try {
-            val result = if (SoundcloudSourceIdentity.isSoundcloudTrackId(trackId.trim())) {
+            val result = if (isSoundcloud) {
                 Log.d(TAG, "Resolving SoundCloud stream for trackId=$trackId")
                 resolveSoundcloudStream(trackId.trim())
             } else {
-                Log.d(TAG, "Resolving stream from backend for trackId=$trackId (quality=$qualityKey, title=$title)")
                 Log.d(TAG, "LATENCY_T1 resolve start: key=$cacheKey t=${System.currentTimeMillis()}")
-                backendClient.getStreamUrl(trackId, quality, title, artist, durationSeconds)
+                resolveYoutubeOrBackendStream(
+                    trackId = trackId,
+                    quality = quality,
+                    title = title,
+                    artist = artist,
+                    durationSeconds = durationSeconds,
+                    qualityKey = qualityKey
+                )
             }
             result.onSuccess { info ->
                 synchronized(stateLock) {
                     // A clearCache() that happened while the backend was working invalidates
                     // this result. Do not let stale work repopulate the cleared cache.
-                    if (cacheGeneration == registration.generation &&
+                    if (!isSoundcloud && cacheGeneration == registration.generation &&
                         inFlightRequests[cacheKey] === deferred
                     ) {
                         streamCache.put(cacheKey, info)
@@ -154,6 +173,11 @@ class StreamResolverImpl(
             deferred.complete(result)
             result
         } catch (cancelled: CancellationException) {
+            // Remove before waking followers. Cleanup contains no suspension point and must run
+            // even when this coroutine is cancelled or a newer generation has replaced its entry.
+            synchronized(stateLock) {
+                if (inFlightRequests[cacheKey] === deferred) inFlightRequests.remove(cacheKey)
+            }
             deferred.cancel(cancelled)
             throw cancelled
         } catch (t: Throwable) {
@@ -161,13 +185,11 @@ class StreamResolverImpl(
             deferred.complete(failure)
             failure
         } finally {
-            inFlightMutex.withLock {
-                synchronized(stateLock) {
-                    // clearCache() or a newer generation may have replaced this entry. Never
-                    // remove a newer request registered under the same key.
-                    if (inFlightRequests[cacheKey] === deferred) {
-                        inFlightRequests.remove(cacheKey)
-                    }
+            synchronized(stateLock) {
+                // clearCache() or a newer generation may have replaced this entry. Never
+                // remove a newer request registered under the same key.
+                if (inFlightRequests[cacheKey] === deferred) {
+                    inFlightRequests.remove(cacheKey)
                 }
             }
         }
@@ -193,6 +215,112 @@ class StreamResolverImpl(
         )
     }
 
+    private suspend fun resolveYoutubeOrBackendStream(
+        trackId: String,
+        quality: AudioQuality,
+        title: String,
+        artist: String,
+        durationSeconds: Int,
+        qualityKey: String
+    ): Result<StreamInfo> {
+        // 1. STANDARD quality tier (AudioQuality.AUTO): Prefer on-device NewPipe audio extraction (no ~6s backend timeout penalty)
+        if (quality == AudioQuality.AUTO) {
+            if (youtubeAudioExtractor != null) {
+                Log.d(TAG, "Resolving on-device NewPipe YouTube stream for trackId=$trackId (quality=$qualityKey)")
+                val onDeviceResult = youtubeAudioExtractor.extractAudioStream(trackId, quality)
+                if (onDeviceResult.isSuccess) {
+                    return onDeviceResult
+                }
+                val error = onDeviceResult.exceptionOrNull()
+                if (error is CancellationException) {
+                    throw error
+                }
+                Log.w(TAG, "On-device NewPipe extraction failed for $trackId: ${error?.message}, falling back to backend")
+                val backendResult = backendClient.getStreamUrl(trackId, quality, title, artist, durationSeconds)
+                if (backendResult.isSuccess) {
+                    return backendResult
+                }
+                val backendError = backendResult.exceptionOrNull()
+                if (backendError is CancellationException) {
+                    throw backendError
+                }
+                Log.e(TAG, "Both on-device NewPipe and backend resolution failed for $trackId")
+                return Result.failure(
+                    SonaraException.ProviderUnavailableException(
+                        "Stream resolution failed across on-device extractor (${error?.message}) and backend fallback (${backendError?.message})",
+                        backendError ?: error
+                    )
+                )
+            }
+            // Fallback to backendClient if no on-device extractor was injected
+            Log.d(TAG, "Resolving stream from backend for trackId=$trackId (quality=$qualityKey, title=$title)")
+            return backendClient.getStreamUrl(trackId, quality, title, artist, durationSeconds)
+        }
+
+        // 2. HIGH or VERY_HIGH: Query backend first for opportunistic JioSaavn (~320 kbps)
+        Log.d(TAG, "Resolving HIGH/VERY_HIGH stream from backend for trackId=$trackId (quality=$qualityKey, title=$title)")
+        val backendResult = backendClient.getStreamUrl(trackId, quality, title, artist, durationSeconds)
+        if (backendResult.isSuccess) {
+            val streamInfo = backendResult.getOrThrow()
+            if (streamInfo.provider.equals("jiosaavn", ignoreCase = true)) {
+                Log.d(TAG, "Backend returned JioSaavn stream for $trackId: tier=${streamInfo.qualityTier}")
+                return backendResult
+            }
+            // If backend returned non-JioSaavn (e.g. YouTube proxy), prefer direct on-device NewPipe if available
+            if (youtubeAudioExtractor != null) {
+                Log.d(TAG, "Backend returned non-JioSaavn provider (${streamInfo.provider}) for $trackId; resolving on-device NewPipe")
+                val onDeviceResult = youtubeAudioExtractor.extractAudioStream(trackId, quality)
+                if (onDeviceResult.isSuccess) {
+                    return onDeviceResult
+                }
+            }
+            return backendResult
+        }
+
+        // 3. Backend failed. Inspect error to determine fallback eligibility
+        val backendError = backendResult.exceptionOrNull()
+        if (backendError is CancellationException) {
+            throw backendError
+        }
+
+        // Invalid track / blank videoId should NOT trigger fallback
+        if (backendError is SonaraException.NotFoundException) {
+            Log.d(TAG, "Backend returned NotFoundException for $trackId; skipping fallback")
+            return backendResult
+        }
+
+        if (youtubeAudioExtractor != null) {
+            Log.i(TAG, "Backend high-quality resolution failed (${backendError?.message}), falling back to on-device NewPipe extraction for $trackId")
+            val onDeviceResult = youtubeAudioExtractor.extractAudioStream(trackId, quality)
+            if (onDeviceResult.isSuccess) {
+                return onDeviceResult
+            }
+            val extractorError = onDeviceResult.exceptionOrNull()
+            if (extractorError is CancellationException) {
+                throw extractorError
+            }
+            Log.e(TAG, "Both backend high-quality and on-device extraction failed for $trackId, attempting backend AUTO fallback")
+            val standardBackendResult = backendClient.getStreamUrl(trackId, AudioQuality.AUTO, title, artist, durationSeconds)
+            if (standardBackendResult.isSuccess) {
+                return standardBackendResult
+            }
+            return Result.failure(
+                SonaraException.ProviderUnavailableException(
+                    "Stream resolution failed across all providers: backend failed (${backendError?.message}), on-device extraction failed (${extractorError?.message})",
+                    extractorError ?: backendError
+                )
+            )
+        }
+
+        Log.i(TAG, "Backend high-quality resolution failed (${backendError?.message}) and no on-device extractor; attempting backend AUTO fallback for $trackId")
+        val standardBackendResult = backendClient.getStreamUrl(trackId, AudioQuality.AUTO, title, artist, durationSeconds)
+        if (standardBackendResult.isSuccess) {
+            return standardBackendResult
+        }
+
+        return backendResult
+    }
+
     /**
      * Force a fresh resolution, bypassing (and invalidating) any cached StreamInfo for this
      * track. Invalidates BOTH quality variants so a stale/expired proxy URL can never be
@@ -204,9 +332,11 @@ class StreamResolverImpl(
         trackId: String,
         quality: AudioQuality
     ): Result<StreamInfo> {
-        // Keys mirror cacheKeyFor(): "$trackId:${qualityKeyFor(quality)}" with keys HIGH / STANDARD.
+        // Keys mirror cacheKeyFor(): "$trackId:${qualityKeyFor(quality)}" with keys VERY_HIGH / HIGH / STANDARD.
+        streamCache.remove("$trackId:VERY_HIGH")
         streamCache.remove("$trackId:HIGH")
         streamCache.remove("$trackId:STANDARD")
+        com.example.sonara.playback.client.ResolvedStreamMetadataRegistry.remove(trackId)
         return resolveStream(trackId, quality)
     }
 
@@ -218,11 +348,13 @@ class StreamResolverImpl(
             // Existing callers retain their deferred result, but new callers must not join
             // work that was already in progress when the cache was cleared.
             inFlightRequests.clear()
+            com.example.sonara.playback.client.ResolvedStreamMetadataRegistry.clear()
         }
     }
 
     private fun qualityKeyFor(quality: AudioQuality): String = when (quality) {
-        AudioQuality.HIGH, AudioQuality.VERY_HIGH -> "HIGH"
+        AudioQuality.VERY_HIGH -> "VERY_HIGH"
+        AudioQuality.HIGH -> "HIGH"
         else -> "STANDARD"
     }
 }

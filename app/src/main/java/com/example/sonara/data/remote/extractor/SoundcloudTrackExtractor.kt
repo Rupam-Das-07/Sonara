@@ -47,7 +47,9 @@ class SoundcloudTrackExtractor(
                 ServiceList.SoundCloud.getStreamExtractor(linkHandler)
             }
         }
-    }
+    },
+    private val availabilityCache: SoundcloudMetadataCache =
+        (downloader as? NewPipeDownloader)?.soundcloudMetadata ?: SoundcloudMetadataCache()
 ) : SoundcloudTrackExtractionPort {
 
     override suspend fun extract(input: String): Result<SoundcloudTrackExtraction> = withContext(ioDispatcher) {
@@ -62,87 +64,104 @@ class SoundcloudTrackExtractor(
             }
 
             ensureActive()
-            val extractor = try {
-                extractorFactory(normalized)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
-
-            ensureActive()
-            try {
-                extractor.fetchPage()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
-
-            ensureActive()
-            val rawId = extractor.id?.trim().orEmpty()
-            val title = extractor.name?.trim().orEmpty()
-            if (rawId.isBlank() || title.isBlank()) {
-                return@withContext Result.failure(
-                    SonaraException.ParsingException("SoundCloud track metadata missing required title or ID")
-                )
-            }
-
-            val uploader = extractor.uploaderName?.trim().orEmpty().ifBlank { "Unknown Artist" }
-            val durationSec = extractor.length
-            val durationMs = if (durationSec > 0) durationSec * 1000L else 0L
-
-            val artworkUrl = extractor.thumbnails
-                ?.filter { !it.url.isNullOrBlank() }
-                ?.maxByOrNull { it.width * it.height }
-                ?.url
-                ?: extractor.thumbnails?.firstOrNull()?.url
-
-            val canonicalUrl = extractor.url?.trim().orEmpty().ifBlank {
-                when (normalized) {
-                    is SoundcloudNormalizedInput.Url -> normalized.url
-                    is SoundcloudNormalizedInput.TrackId -> "https://api.soundcloud.com/tracks/${normalized.id}"
+            availabilityCache.openOperation().use { availability ->
+                val extractor = try {
+                    extractorFactory(normalized)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
                 }
-            }
 
-            val rawAudioStreams = try {
-                extractor.audioStreams
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
+                ensureActive()
+                try {
+                    availability.captureResponse { extractor.fetchPage() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
+                }
 
-            val mappedStreams = mapAudioStreams(rawAudioStreams)
-            if (mappedStreams.isEmpty()) {
-                return@withContext Result.failure(
-                    SonaraException.ProviderUnavailableException("No supported audio streams available for track")
+                ensureActive()
+                val rawId = extractor.id?.trim().orEmpty()
+                val title = extractor.name?.trim().orEmpty()
+                if (rawId.isBlank() || title.isBlank()) {
+                    return@withContext Result.failure(
+                        SonaraException.ParsingException("SoundCloud track metadata missing required title or ID")
+                    )
+                }
+                if (normalized is SoundcloudNormalizedInput.TrackId &&
+                    normalized.id.toLongOrNull() != rawId.toLongOrNull()
+                ) {
+                    return@withContext Result.failure(
+                        SonaraException.ProviderUnavailableException("SoundCloud response did not match the requested track")
+                    )
+                }
+                availabilityError(rawId, availability)?.let {
+                    return@withContext Result.failure(it)
+                }
+
+                val uploader = extractor.uploaderName?.trim().orEmpty().ifBlank { "Unknown Artist" }
+                val durationSec = extractor.length
+                val durationMs = if (durationSec > 0) durationSec * 1000L else 0L
+
+                val artworkUrl = extractor.thumbnails
+                    ?.filter { !it.url.isNullOrBlank() }
+                    ?.maxByOrNull { it.width * it.height }
+                    ?.url
+                    ?: extractor.thumbnails?.firstOrNull()?.url
+
+                val canonicalUrl = extractor.url?.trim().orEmpty().ifBlank {
+                    when (normalized) {
+                        is SoundcloudNormalizedInput.Url -> normalized.url
+                        is SoundcloudNormalizedInput.TrackId -> "https://api.soundcloud.com/tracks/${normalized.id}"
+                    }
+                }
+
+                val rawAudioStreams = try {
+                    extractor.audioStreams
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
+                }
+
+                val mappedStreams = mapAudioStreams(rawAudioStreams)
+                if (mappedStreams.isEmpty()) {
+                    return@withContext Result.failure(
+                        SonaraException.ProviderUnavailableException("No supported audio streams available for track")
+                    )
+                }
+
+                val selectedStream = selectPreferredStream(mappedStreams)
+                    ?: return@withContext Result.failure(
+                        SonaraException.ProviderUnavailableException("Failed to select a preferred audio stream")
+                    )
+                // Transcoding requests may take time or observe a newer restriction. Never return a
+                // stream if the metadata expired or ceased to establish full playback in the meantime.
+                availabilityError(rawId, availability)?.let {
+                    return@withContext Result.failure(it)
+                }
+
+                val track = Track(
+                    id = SoundcloudSourceIdentity.toSoundcloudTrackId(rawId),
+                    title = title,
+                    artist = uploader,
+                    album = "",
+                    durationMs = durationMs,
+                    artworkUrl = artworkUrl
+                )
+
+                Result.success(
+                    SoundcloudTrackExtraction(
+                        track = track,
+                        rawTrackId = rawId,
+                        canonicalUrl = canonicalUrl,
+                        selectedStream = selectedStream,
+                        allStreams = mappedStreams
+                    )
                 )
             }
-
-            val selectedStream = selectPreferredStream(mappedStreams)
-                ?: return@withContext Result.failure(
-                    SonaraException.ProviderUnavailableException("Failed to select a preferred audio stream")
-                )
-
-            val track = Track(
-                id = SoundcloudSourceIdentity.toSoundcloudTrackId(rawId),
-                title = title,
-                artist = uploader,
-                album = "",
-                durationMs = durationMs,
-                artworkUrl = artworkUrl
-            )
-
-            Result.success(
-                SoundcloudTrackExtraction(
-                    track = track,
-                    rawTrackId = rawId,
-                    canonicalUrl = canonicalUrl,
-                    selectedStream = selectedStream,
-                    allStreams = mappedStreams
-                )
-            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: SonaraException) {
@@ -151,6 +170,20 @@ class SoundcloudTrackExtractor(
             Result.failure(SonaraException.ProviderUnavailableException("SoundCloud track extraction failed", error))
         }
     }
+
+    private fun availabilityError(rawId: String, observation: SoundcloudMetadataCache.Operation): SonaraException? =
+        when (observation.availabilityForId(rawId)) {
+            SoundcloudAvailability.FULL_LENGTH -> null
+            SoundcloudAvailability.PREVIEW_ONLY -> SonaraException.ProviderUnavailableException(
+                "SoundCloud preview-only tracks are not supported"
+            )
+            SoundcloudAvailability.UNAVAILABLE -> SonaraException.NotFoundException(
+                "SoundCloud track is unavailable"
+            )
+            SoundcloudAvailability.UNKNOWN -> SonaraException.ProviderUnavailableException(
+                "SoundCloud track availability could not be verified"
+            )
+        }
 
     private fun mapExtractorError(error: Exception): SonaraException = when (error) {
         is SoundCloudGoPlusContentException -> SonaraException.ProviderUnavailableException(
@@ -252,7 +285,11 @@ class SoundcloudTrackExtractor(
                     else -> continue
                 }
 
-                val reportedBitrate = raw.averageBitrate.takeIf { it > 0 } ?: continue
+                val rawBitrate = raw.averageBitrate.takeIf { it > 0 } ?: raw.bitrate.takeIf { it > 0 } ?: continue
+
+                // Pinned NewPipe Extractor 0.26.5 may expose bitrate in bps (e.g. 128000, 160000, 64000)
+                // or in kbps (e.g. 128, 160, 64). Normalize to kbps:
+                val reportedBitrate = if (rawBitrate >= 1000) rawBitrate / 1000 else rawBitrate
 
                 // Pinned NewPipe Extractor 0.26.5 only exposes:
                 // - MP3: 128 kbps (Progressive or HLS)

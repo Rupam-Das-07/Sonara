@@ -60,6 +60,7 @@ class PlaybackQueueEngine(
     val recommendationCache: List<Track> get() = _recommendationCache.map { it.track }
 
     private val _sessionSnapshot = mutableListOf<QueueEntry>()
+    val sessionSnapshot: List<Track> get() = _sessionSnapshot.map { it.track }
 
     private var _isShuffled: Boolean = false
     val isShuffled: Boolean get() = _isShuffled

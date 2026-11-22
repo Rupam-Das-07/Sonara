@@ -1,5 +1,7 @@
 package com.example.sonara.playback.client
 
+import com.example.sonara.domain.model.SelectedAudioStream
+
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -12,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
 import com.example.sonara.domain.model.video.VideoDeliveryMethod
 import com.example.sonara.domain.model.video.VideoPlaybackSource
@@ -45,13 +48,15 @@ data class MediaControllerState(
     val errorMessage: String? = null,
     val availableVideoHeights: List<Int> = emptyList(),
     val selectedVideoHeight: Int? = null,
+    val selectedVideoFps: Int? = null,
     val videoSize: VideoSize = VideoSize.UNKNOWN,
     val currentDeliveryMethod: VideoDeliveryMethod? = null,
     val availableVideoQualities: List<VideoQuality> = emptyList(),
     val availableVideoQualityOptions: List<VideoQualityOption> = emptyList(),
     val selectedVideoQuality: VideoQuality? = null,
     /** Generation of the most recently failed media request, when known. */
-    val requestFailureGeneration: Long? = null
+    val requestFailureGeneration: Long? = null,
+    val audioFormat: PlaybackAudioFormat? = null
 )
 
 /**
@@ -68,8 +73,14 @@ open class MediaControllerClient(
         const val ACTION_SET_AUDIO_DEVICE = "app.sonara.music.ACTION_SET_AUDIO_DEVICE"
         const val EXTRA_DEVICE_ID = "device_id"
         const val EXTRA_REQUEST_GENERATION = "app.sonara.music.extra.REQUEST_GENERATION"
+        const val EXTRA_RETAINED_TRACK_ID = "app.sonara.music.extra.RETAINED_TRACK_ID"
         const val EXTRA_MEDIA_KIND = "app.sonara.music.extra.MEDIA_KIND"
         const val EXTRA_MIME_TYPE = "app.sonara.music.extra.MIME_TYPE"
+        const val EXTRA_QUALITY_TIER = "app.sonara.music.extra.QUALITY_TIER"
+        const val EXTRA_PROVIDER = "app.sonara.music.extra.PROVIDER"
+        const val EXTRA_NOMINAL_BITRATE = "app.sonara.music.extra.NOMINAL_BITRATE"
+        const val EXTRA_SELECTED_STREAM = "app.sonara.music.extra.SELECTED_STREAM"
+        const val EXTRA_PLAYBACK_URI_HASH = "app.sonara.music.extra.PLAYBACK_URI_HASH"
         const val MEDIA_KIND_EXTRACTED_VIDEO = "extracted_video"
 
         fun resolveDeliveryMimeType(deliveryMethod: VideoDeliveryMethod?): String? = when (deliveryMethod) {
@@ -89,6 +100,8 @@ open class MediaControllerClient(
     private var pendingPlayAction: ((Player) -> Unit)? = null
     @Volatile private var pendingPlaybackRequestGeneration: Long? = null
     @Volatile private var lastPlaybackRequestFailureGeneration: Long? = null
+    private data class SessionFailure(val mediaId: String?, val message: String, val generation: Long?)
+    private var sessionFailure: SessionFailure? = null
     private var activeDeliveryMethod: VideoDeliveryMethod? = null
     open val currentDeliveryMethod: VideoDeliveryMethod?
         get() = activeDeliveryMethod
@@ -98,6 +111,31 @@ open class MediaControllerClient(
 
     protected val _currentPlayer = MutableStateFlow<Player?>(null)
     open val currentPlayerState: StateFlow<Player?> = _currentPlayer.asStateFlow()
+
+    private val metadataRegistryListener: (String) -> Unit = { registeredMediaId ->
+        val action = {
+            synchronized(connectionLock) {
+                val current = controller
+                if (current != null && _controllerState.value.currentMediaItem?.mediaId == registeredMediaId) {
+                    updateStateInternal(current, refreshAudioFormat = true)
+                }
+            }
+        }
+        val isMainThread = try {
+            android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        } catch (_: Throwable) {
+            true
+        }
+        if (isMainThread) {
+            action()
+        } else {
+            scope.launch { action() }
+        }
+    }
+
+    init {
+        ResolvedStreamMetadataRegistry.addListener(metadataRegistryListener)
+    }
 
     internal open fun canConnect(): Boolean = context != null
 
@@ -111,7 +149,13 @@ open class MediaControllerClient(
                 ComponentName(ctx, SonaraPlaybackService::class.java)
             )
 
-            val f = MediaController.Builder(ctx, sessionToken).buildAsync()
+            val f = MediaController.Builder(ctx, sessionToken)
+                .setListener(object : MediaController.Listener {
+                    override fun onError(controller: MediaController, sessionError: SessionError) {
+                        handleSessionError(controller, sessionError)
+                    }
+                })
+                .buildAsync()
             controllerFuture = f
             val g = ++connectionGeneration
             Pair(f, g)
@@ -145,6 +189,7 @@ open class MediaControllerClient(
 
         onPreStatePublication(player, generation)
         setupListener(player)
+        ResolvedStreamMetadataRegistry.addListener(metadataRegistryListener)
 
         val (adopted, actionToInvoke) = synchronized(connectionLock) {
             val isObsolete = generation != connectionGeneration ||
@@ -156,7 +201,7 @@ open class MediaControllerClient(
                 controller = player
                 controllerFuture = null
                 _currentPlayer.value = player
-                updateStateInternal(player)
+                updateStateInternal(player, refreshAudioFormat = true)
                 val action = pendingPlayAction
                 pendingPlayAction = null
                 Pair(true, action)
@@ -219,6 +264,7 @@ open class MediaControllerClient(
 
         Log.e(TAG, "Failed to connect to MediaSessionService: ${e.message}")
         _controllerState.value = _controllerState.value.copy(
+            audioFormat = null,
             errorMessage = e.message,
             requestFailureGeneration = lastPlaybackRequestFailureGeneration
         )
@@ -227,12 +273,56 @@ open class MediaControllerClient(
 
     internal fun hasPendingPlayAction(): Boolean = synchronized(connectionLock) { pendingPlayAction != null }
 
+    /** Non-fatal service selection failures use Media3's existing session error channel. */
+    internal fun handleSessionError(player: Player, error: SessionError) {
+        synchronized(connectionLock) {
+            if (controller !== player) return
+            val retainedId = error.extras.getString(EXTRA_RETAINED_TRACK_ID)
+            if (retainedId != null && retainedId != player.currentMediaItem?.mediaId) return
+            val generation = if (error.extras.containsKey(EXTRA_REQUEST_GENERATION)) {
+                error.extras.getLong(EXTRA_REQUEST_GENERATION)
+            } else null
+            if (generation != null && (pendingPlaybackRequestGeneration ?: 0L) > generation) return
+            sessionFailure = SessionFailure(player.currentMediaItem?.mediaId, error.message, generation)
+            lastPlaybackRequestFailureGeneration = generation
+            _controllerState.value = _controllerState.value.copy(
+                audioFormat = null,
+                errorMessage = error.message,
+                isBuffering = false,
+                requestFailureGeneration = generation
+            )
+        }
+    }
+
+    private fun clearSessionFailure() {
+        sessionFailure?.let {
+            if (lastPlaybackRequestFailureGeneration == it.generation) lastPlaybackRequestFailureGeneration = null
+        }
+        sessionFailure = null
+    }
+
     internal fun currentGeneration(): Long = synchronized(connectionLock) { connectionGeneration }
 
     internal fun nextGeneration(): Long = synchronized(connectionLock) { ++connectionGeneration }
 
     private fun setupListener(mediaController: Player) {
         mediaController.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                // Read item identity and Tracks together after Media3 finishes its event batch.
+                synchronized(connectionLock) {
+                    if (controller !== mediaController) return
+                    val isPlaybackActive = sessionFailure == null &&
+                        mediaController.playerError == null &&
+                        mediaController.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING)
+                    val activeMediaId = mediaController.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                    val currentFormat = _controllerState.value.audioFormat?.forMediaId(activeMediaId)
+                    val readFormat = if (isPlaybackActive) PlaybackAudioFormat.read(mediaController)?.forMediaId(activeMediaId) else null
+                    _controllerState.value = _controllerState.value.copy(
+                        audioFormat = if (!isPlaybackActive) null else (readFormat ?: currentFormat)
+                    )
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updateState(mediaController)
                 if (playbackState == Player.STATE_BUFFERING) {
@@ -244,13 +334,18 @@ open class MediaControllerClient(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    synchronized(connectionLock) {
+                        if (controller === mediaController) clearSessionFailure()
+                    }
+                }
                 updateState(mediaController)
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val qualityToApply = pendingVideoQuality ?: VideoQuality.AUTO
                 applyVideoQualityInternal(mediaController, qualityToApply)
-                updateState(mediaController)
+                updateState(mediaController, refreshAudioFormat = true)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -265,7 +360,7 @@ open class MediaControllerClient(
                     val qualityToApply = pendingVideoQuality ?: VideoQuality.AUTO
                     applyVideoQualityInternal(mediaController, qualityToApply)
                 }
-                updateState(mediaController)
+                updateState(mediaController, resetAudioFormat = true)
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -290,6 +385,7 @@ open class MediaControllerClient(
                     synchronized(connectionLock) {
                         if (controller !== mediaController) return
                         _controllerState.value = _controllerState.value.copy(
+                            audioFormat = null,
                             errorMessage = "Playback reverted to Auto due to decoder limitation at ${activeManualQuality.label}.",
                             isBuffering = false
                         )
@@ -301,6 +397,7 @@ open class MediaControllerClient(
                     if (controller !== mediaController) return
                     lastPlaybackRequestFailureGeneration = pendingPlaybackRequestGeneration
                     _controllerState.value = _controllerState.value.copy(
+                        audioFormat = null,
                         errorMessage = error.message,
                         isBuffering = false,
                         requestFailureGeneration = lastPlaybackRequestFailureGeneration
@@ -310,23 +407,40 @@ open class MediaControllerClient(
         })
     }
 
-    private fun updateState(mediaController: Player) {
+    private fun updateState(mediaController: Player, refreshAudioFormat: Boolean = false, resetAudioFormat: Boolean = false) {
         synchronized(connectionLock) {
             if (controller !== mediaController) return
-            updateStateInternal(mediaController)
+            updateStateInternal(mediaController, refreshAudioFormat, resetAudioFormat)
         }
     }
 
-    private fun updateStateInternal(mediaController: Player) {
+    private fun updateStateInternal(mediaController: Player, refreshAudioFormat: Boolean = false, resetAudioFormat: Boolean = false) {
         val playbackState = mediaController.playbackState
         val isBuffering = playbackState == Player.STATE_BUFFERING
         val isPlaying = mediaController.isPlaying
         val mediaItem = mediaController.currentMediaItem
+        if (sessionFailure?.mediaId != mediaItem?.mediaId) clearSessionFailure()
         val duration = mediaController.duration.coerceAtLeast(0L)
 
         val allTracks = VideoQualityResolver.allAvailableTracks(mediaController.currentTracks)
+        val selectableTracks = VideoQualityResolver.selectableTracks(mediaController.currentTracks, capabilityChecker)
         val selectedQuality = selectedTrackQuality(mediaController, allTracks)
         val qualityOptions = VideoQualityResolver.availableQualityOptions(allTracks, capabilityChecker)
+        val activeMediaId = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
+        val currentFormat = _controllerState.value.audioFormat?.forMediaId(activeMediaId)
+        val shouldRefreshAudioFormat = !resetAudioFormat && (
+            refreshAudioFormat || (
+                playbackState == Player.STATE_READY &&
+                activeMediaId != null &&
+                currentFormat == null
+            )
+        )
+        val audioFormat = when {
+            resetAudioFormat || sessionFailure != null || mediaController.playerError != null ||
+                playbackState !in listOf(Player.STATE_READY, Player.STATE_BUFFERING) -> null
+            shouldRefreshAudioFormat -> PlaybackAudioFormat.read(mediaController)?.forMediaId(activeMediaId)
+            else -> currentFormat
+        }
 
         _controllerState.value = MediaControllerState(
             isConnected = true,
@@ -336,16 +450,18 @@ open class MediaControllerClient(
             currentPositionMs = mediaController.currentPosition.coerceAtLeast(0L),
             durationMs = if (duration == androidx.media3.common.C.TIME_UNSET) 0L else duration,
             playbackState = playbackState,
-            errorMessage = null,
-            availableVideoHeights = VideoQualityResolver.availableHeights(allTracks),
+            errorMessage = sessionFailure?.message,
+            availableVideoHeights = VideoQualityResolver.availableHeights(selectableTracks),
             selectedVideoHeight = mediaController.videoSize.height.takeIf { it > 0 }
                 ?: selectedTrackHeight(mediaController, allTracks),
+            selectedVideoFps = selectedTrackFps(mediaController, allTracks),
             videoSize = mediaController.videoSize,
             currentDeliveryMethod = activeDeliveryMethod,
             availableVideoQualities = qualityOptions.map { it.quality },
             availableVideoQualityOptions = qualityOptions,
             selectedVideoQuality = selectedQuality,
-            requestFailureGeneration = lastPlaybackRequestFailureGeneration
+            requestFailureGeneration = lastPlaybackRequestFailureGeneration,
+            audioFormat = audioFormat
         )
     }
 
@@ -374,6 +490,19 @@ open class MediaControllerClient(
             .map { it.height }
             .distinct()
         return selected.singleOrNull()
+    }
+
+    private fun selectedTrackFps(
+        mediaController: Player,
+        selectable: List<SelectableVideoTrack> = VideoQualityResolver.allAvailableTracks(mediaController.currentTracks)
+    ): Int? {
+        val selected = selectable.filter { option ->
+            mediaController.currentTracks.groups.any { group ->
+                group.mediaTrackGroup == option.group && group.isTrackSelected(option.trackIndex)
+            }
+        }
+        val fps = selected.singleOrNull()?.frameRate?.takeIf { it > 0f }
+        return fps?.let { if (it >= 45f) 60 else 30 }
     }
 
     private fun startPositionPolling(expectedGen: Long) {
@@ -405,6 +534,12 @@ open class MediaControllerClient(
     }
 
     open fun play() {
+        synchronized(connectionLock) {
+            if (sessionFailure != null) {
+                clearSessionFailure()
+                _controllerState.value = _controllerState.value.copy(errorMessage = null, requestFailureGeneration = lastPlaybackRequestFailureGeneration)
+            }
+        }
         controller?.play()
     }
 
@@ -462,8 +597,39 @@ open class MediaControllerClient(
         controller?.volume = volume.coerceIn(0f, 1f)
     }
 
+    open fun playTrack(
+        track: com.example.sonara.domain.model.Track,
+        streamUrl: String,
+        generation: Long = 0L,
+        mimeType: String? = null,
+        qualityTier: String? = null,
+        provider: String? = null,
+        nominalBitrateKbps: Int? = null,
+        selectedStream: SelectedAudioStream? = null
+    ) {
+        if (qualityTier != null || provider != null) {
+            ResolvedStreamMetadataRegistry.register(track.id, qualityTier, provider, nominalBitrateKbps, selectedStream, streamUrl)
+        }
+        if (mimeType != null) {
+            playTrack(track, streamUrl, generation, mimeType)
+        } else {
+            playTrack(track, streamUrl, generation)
+        }
+    }
+
     open fun playTrack(track: com.example.sonara.domain.model.Track, streamUrl: String, generation: Long = 0L) {
-        playMediaItem(track, streamUrl, generation, mediaKind = null, explicitMimeType = null)
+        val meta = ResolvedStreamMetadataRegistry.get(track.id, streamUrl)
+        playMediaItem(
+            track = track,
+            streamUrl = streamUrl,
+            generation = generation,
+            mediaKind = null,
+            explicitMimeType = null,
+            qualityTier = meta?.qualityTier,
+            provider = meta?.provider,
+            nominalBitrateKbps = meta?.nominalBitrateKbps,
+            selectedStream = meta?.selectedStream
+        )
     }
 
     open fun playTrack(
@@ -472,11 +638,18 @@ open class MediaControllerClient(
         generation: Long,
         mimeType: String?
     ) {
-        if (mimeType == null) {
-            playTrack(track, streamUrl, generation)
-        } else {
-            playMediaItem(track, streamUrl, generation, mediaKind = null, explicitMimeType = mimeType)
-        }
+        val meta = ResolvedStreamMetadataRegistry.get(track.id, streamUrl)
+        playMediaItem(
+            track = track,
+            streamUrl = streamUrl,
+            generation = generation,
+            mediaKind = null,
+            explicitMimeType = mimeType,
+            qualityTier = meta?.qualityTier,
+            provider = meta?.provider,
+            nominalBitrateKbps = meta?.nominalBitrateKbps,
+            selectedStream = meta?.selectedStream
+        )
     }
 
     /** Routes an ephemeral extracted video URL through the existing Media3 service/player. */
@@ -507,8 +680,16 @@ open class MediaControllerClient(
         deliveryMethod: VideoDeliveryMethod? = null,
         explicitMimeType: String? = null,
         startPositionMs: Long? = null,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        qualityTier: String? = null,
+        provider: String? = null,
+        nominalBitrateKbps: Int? = null,
+        selectedStream: SelectedAudioStream? = null
     ) {
+        synchronized(connectionLock) {
+            clearSessionFailure()
+            _controllerState.value = _controllerState.value.copy(audioFormat = null)
+        }
         pendingPlaybackRequestGeneration = generation.takeIf { it > 0L }
         lastPlaybackRequestFailureGeneration = null
         activeDeliveryMethod = deliveryMethod
@@ -526,6 +707,12 @@ open class MediaControllerClient(
         val resolvedMimeType = explicitMimeType ?: resolveDeliveryMimeType(deliveryMethod)
 
         val requestExtras = android.os.Bundle().apply {
+            if (streamUrl.isNotBlank()) {
+                putString(EXTRA_PLAYBACK_URI_HASH, playbackUriHash(streamUrl))
+            }
+            selectedStream?.let {
+                putBundle(EXTRA_SELECTED_STREAM, it.toBundle())
+            }
             if (generation > 0L) {
                 putLong(EXTRA_REQUEST_GENERATION, generation)
             }
@@ -534,6 +721,15 @@ open class MediaControllerClient(
             }
             if (resolvedMimeType != null) {
                 putString(EXTRA_MIME_TYPE, resolvedMimeType)
+            }
+            if (qualityTier != null) {
+                putString(EXTRA_QUALITY_TIER, qualityTier)
+            }
+            if (provider != null) {
+                putString(EXTRA_PROVIDER, provider)
+            }
+            if (nominalBitrateKbps != null && nominalBitrateKbps > 0) {
+                putInt(EXTRA_NOMINAL_BITRATE, nominalBitrateKbps)
             }
         }
         metadataBuilder.setExtras(requestExtras)
@@ -615,6 +811,7 @@ open class MediaControllerClient(
         activeDeliveryMethod = null
         val ctrl = synchronized(connectionLock) {
             pendingPlayAction = null
+            _controllerState.value = _controllerState.value.copy(audioFormat = null)
             controller
         }
         ctrl?.let { player ->
@@ -627,7 +824,6 @@ open class MediaControllerClient(
         val currentParams = player.trackSelectionParameters
         player.trackSelectionParameters = currentParams.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearVideoSizeConstraints()
             .setPreferredAudioRoleFlags(currentParams.preferredAudioRoleFlags.takeIf { it != 0 } ?: C.ROLE_FLAG_MAIN)
             .build()
@@ -658,7 +854,6 @@ open class MediaControllerClient(
         val currentAudioRoleFlags = mediaController.trackSelectionParameters.preferredAudioRoleFlags
         val parameters = mediaController.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearVideoSizeConstraints()
             .setPreferredAudioRoleFlags(currentAudioRoleFlags.takeIf { it != 0 } ?: C.ROLE_FLAG_MAIN)
 
@@ -816,7 +1011,9 @@ open class MediaControllerClient(
     }
 
     fun disconnect() {
+        ResolvedStreamMetadataRegistry.removeListener(metadataRegistryListener)
         val (futureToRelease, playerToRelease) = synchronized(connectionLock) {
+            clearSessionFailure()
             connectionGeneration++
             pendingPlayAction = null
             val f = controllerFuture

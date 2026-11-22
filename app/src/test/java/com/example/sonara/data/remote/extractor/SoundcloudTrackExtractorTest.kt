@@ -33,6 +33,8 @@ import java.io.IOException
 
 class SoundcloudTrackExtractorTest {
 
+    private val availabilityCache = SoundcloudMetadataCache()
+
     @Before
     fun setUp() {
         if (runCatching { NewPipe.getDownloader() }.getOrNull() == null) {
@@ -54,7 +56,7 @@ class SoundcloudTrackExtractorTest {
         .setAverageBitrate(bitrate)
         .build()
 
-    private class FakeSoundcloudExtractor(
+    private inner class FakeSoundcloudExtractor(
         val fakeId: String = "1356023209",
         val fakeName: String = "Open Minds, Ep 21",
         val fakeUploader: String = "Creative Commons",
@@ -80,6 +82,10 @@ class SoundcloudTrackExtractorTest {
     ) {
         override fun onFetchPage(downloader: Downloader) {
             if (onFetchError != null) throw onFetchError
+            availabilityCache.observeFixture(soundcloudTrackJson(
+                id = fakeId, url = fakeUrl,
+                facts = """"policy":"ALLOW","snipped":false,"duration":${fakeLength * 1000},"full_duration":${fakeLength * 1000}"""
+            ))
         }
         override fun getId(): String = fakeId
         override fun getName(): String = fakeName
@@ -101,6 +107,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor()
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -124,6 +131,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeId = "987654321")
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -161,6 +169,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -193,6 +202,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -224,6 +234,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -255,6 +266,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -282,6 +294,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -307,6 +320,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = streams)
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -328,6 +342,7 @@ class SoundcloudTrackExtractorTest {
         )
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -338,6 +353,7 @@ class SoundcloudTrackExtractorTest {
         val error = result.exceptionOrNull()
         assertTrue("Expected ProviderUnavailableException, got $error", error is SonaraException.ProviderUnavailableException)
         assertTrue(error!!.message!!.contains("SoundCloud Go+"))
+        assertTrue(error.cause is SoundCloudGoPlusContentException)
     }
 
     // ─── 10. Geographic Restriction Propagation ───────────────────────────────
@@ -349,6 +365,7 @@ class SoundcloudTrackExtractorTest {
         )
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -368,6 +385,7 @@ class SoundcloudTrackExtractorTest {
         var factoryCalled = false
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = {
                 factoryCalled = true
@@ -398,6 +416,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeAudioStreams = emptyList())
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -425,6 +444,7 @@ class SoundcloudTrackExtractorTest {
         )
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -520,6 +540,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(fakeName = "")
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -535,6 +556,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(onFetchError = ContentNotAvailableException("Track deleted"))
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -550,6 +572,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(onFetchError = IOException("Socket timed out"))
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )
@@ -565,6 +588,7 @@ class SoundcloudTrackExtractorTest {
         val fake = FakeSoundcloudExtractor(onFetchError = CancellationException("Job was cancelled"))
         val extractor = SoundcloudTrackExtractor(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             extractorFactory = { fake }
         )

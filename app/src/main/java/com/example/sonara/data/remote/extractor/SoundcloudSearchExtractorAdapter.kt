@@ -39,7 +39,9 @@ class SoundcloudSearchExtractorAdapter(
             ""
         )
         ServiceList.SoundCloud.getSearchExtractor(queryHandler)
-    }
+    },
+    private val availabilityCache: SoundcloudMetadataCache =
+        (downloader as? NewPipeDownloader)?.soundcloudMetadata ?: SoundcloudMetadataCache()
 ) : SoundcloudSearchPort {
 
     override suspend fun searchSongs(query: String, limit: Int): Result<List<Track>> = withContext(ioDispatcher) {
@@ -60,40 +62,42 @@ class SoundcloudSearchExtractorAdapter(
             }
 
             ensureActive()
-            val extractor = try {
-                searchExtractorFactory(cleanQuery)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
+            availabilityCache.openOperation().use { availability ->
+                val extractor = try {
+                    searchExtractorFactory(cleanQuery)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
+                }
 
-            ensureActive()
-            try {
-                extractor.fetchPage()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (nothingFound: SearchExtractor.NothingFoundException) {
-                // NewPipe Extractor throws NothingFoundException on zero matching results
-                return@withContext Result.success(emptyList())
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
+                ensureActive()
+                try {
+                    availability.captureResponse { extractor.fetchPage() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (nothingFound: SearchExtractor.NothingFoundException) {
+                    // NewPipe Extractor throws NothingFoundException on zero matching results
+                    return@withContext Result.success(emptyList())
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
+                }
 
-            ensureActive()
-            val page = try {
-                extractor.initialPage
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (nothingFound: SearchExtractor.NothingFoundException) {
-                return@withContext Result.success(emptyList())
-            } catch (error: Exception) {
-                return@withContext Result.failure(mapExtractorError(error))
-            }
+                ensureActive()
+                val page = try {
+                    extractor.initialPage
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (nothingFound: SearchExtractor.NothingFoundException) {
+                    return@withContext Result.success(emptyList())
+                } catch (error: Exception) {
+                    return@withContext Result.failure(mapExtractorError(error))
+                }
 
-            val items = page?.items.orEmpty()
-            val tracks = mapStreamInfoItems(items, limit)
-            Result.success(tracks)
+                val items = page?.items.orEmpty()
+                val tracks = mapStreamInfoItems(items, limit, availability)
+                Result.success(tracks)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: SonaraException) {
@@ -108,7 +112,7 @@ class SoundcloudSearchExtractorAdapter(
         }
     }
 
-    private fun mapStreamInfoItems(items: List<*>, limit: Int): List<Track> {
+    private fun mapStreamInfoItems(items: List<*>, limit: Int, observation: SoundcloudMetadataCache.Operation): List<Track> {
         val tracks = mutableListOf<Track>()
         for (item in items) {
             if (tracks.size >= limit) break
@@ -123,6 +127,11 @@ class SoundcloudSearchExtractorAdapter(
             val title = item.name?.trim().orEmpty()
             val url = item.url?.trim().orEmpty()
             if (title.isBlank() || url.isBlank()) continue
+            // NewPipe 0.26.5 leaves SoundCloud search availability UNKNOWN. Neither that default
+            // nor AVAILABLE alone proves full playback; consult the raw response for this fetch.
+            if (observation.availabilityForUrl(url) !=
+                SoundcloudAvailability.FULL_LENGTH
+            ) continue
 
             val uploader = item.uploaderName?.trim().orEmpty().ifBlank { "Unknown Artist" }
             val durationSec = item.duration

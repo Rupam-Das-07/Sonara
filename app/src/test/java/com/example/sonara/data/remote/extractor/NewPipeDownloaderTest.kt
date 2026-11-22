@@ -151,14 +151,60 @@ class NewPipeDownloaderTest {
     }
 
     @Test
-    fun `execute leaves non-SoundCloud requests unchanged without User-Agent override`() {
+    fun `isYoutubeOrGooglevideoHost accurately identifies youtube and googlevideo domains`() {
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("youtube.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("www.youtube.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("m.youtube.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("music.youtube.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("youtu.be"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("googlevideo.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("rr1---sn-test.googlevideo.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("ytimg.com"))
+        assertTrue(NewPipeDownloader.isYoutubeOrGooglevideoHost("i.ytimg.com"))
+    }
+
+    @Test
+    fun `isYoutubeOrGooglevideoHost rejects lookalikes and unrelated domains`() {
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost("not-youtube.com"))
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost("youtube.com.evil.org"))
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost("fakegooglevideo.com"))
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost("example.com"))
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost(""))
+        assertFalse(NewPipeDownloader.isYoutubeOrGooglevideoHost(null))
+    }
+
+    @Test
+    fun `execute sets fallback desktop User-Agent on YouTube and googlevideo requests when none provided`() {
+        val capturedHeaders = mutableMapOf<String, String>()
+        val downloader = NewPipeDownloader(connectionFactory = { url ->
+            createFakeConnection(url, capturedHeaders)
+        })
+
+        // Test YouTube request
+        downloader.execute(Request.newBuilder().get("https://www.youtube.com/watch?v=dQw4w9WgXcQ").build())
+        assertEquals(
+            NewPipeDownloader.DEFAULT_BROWSER_USER_AGENT,
+            capturedHeaders[NewPipeDownloader.HEADER_USER_AGENT]
+        )
+
+        capturedHeaders.clear()
+        // Test GoogleVideo stream request
+        downloader.execute(Request.newBuilder().get("https://rr1---sn-test.googlevideo.com/videoplayback?expire=123").build())
+        assertEquals(
+            NewPipeDownloader.DEFAULT_BROWSER_USER_AGENT,
+            capturedHeaders[NewPipeDownloader.HEADER_USER_AGENT]
+        )
+    }
+
+    @Test
+    fun `execute leaves unrelated non-media requests unchanged without User-Agent override`() {
         val capturedHeaders = mutableMapOf<String, String>()
         val downloader = NewPipeDownloader(connectionFactory = { url ->
             createFakeConnection(url, capturedHeaders)
         })
 
         val request = Request.newBuilder()
-            .get("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            .get("https://example.com/api/data")
             .build()
 
         downloader.execute(request)

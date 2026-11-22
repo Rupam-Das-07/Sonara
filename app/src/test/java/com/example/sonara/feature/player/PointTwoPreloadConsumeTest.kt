@@ -403,6 +403,43 @@ class PointTwoPreloadConsumeTest {
     // Fixtures & fakes
     // ──────────────────────────────────────────────────────────────────────────
 
+    @Test
+    fun soundcloudPreload_requiresFreshResolution_insteadOfGaplessConsumption() = testScope.runTest {
+        val f = Fixture()
+        val soundcloud = Track(id = "sc:7", title = "Full upload", artist = "Artist")
+        backgroundScope.launch { f.viewModel.uiState.collect {} }
+        f.queueEngine.setContext(trackA, listOf(trackA, soundcloud))
+        f.client.setTimeline(currentId = trackA.id, nextId = soundcloud.id)
+        runCurrent()
+
+        f.viewModel.skipToNext()
+        advanceUntilIdle()
+
+        assertEquals(0, f.client.skipToNextCalls)
+        assertEquals(1, f.resolver.totalCalls())
+        assertEquals(listOf(soundcloud), f.client.playedTracks)
+        assertEquals(soundcloud.id, f.queueEngine.currentTrack?.id)
+    }
+
+    @Test
+    fun rejectedSoundcloudPreload_cannotBypassValidation_throughNext() = testScope.runTest {
+        val f = Fixture()
+        val soundcloud = Track(id = "soundcloud:7", title = "Old saved result", artist = "Artist")
+        f.resolver.failure = IllegalStateException("SoundCloud track availability could not be verified")
+        backgroundScope.launch { f.viewModel.uiState.collect {} }
+        f.queueEngine.setContext(trackA, listOf(trackA, soundcloud))
+        f.client.setTimeline(currentId = trackA.id, nextId = soundcloud.id)
+        runCurrent()
+
+        f.viewModel.skipToNext()
+        advanceUntilIdle()
+
+        assertEquals(0, f.client.skipToNextCalls)
+        assertEquals(1, f.resolver.totalCalls())
+        assertTrue(f.client.playedTracks.isEmpty())
+        assertTrue(f.viewModel.uiState.value.errorMessage.orEmpty().contains("could not be verified"))
+    }
+
     private inner class Fixture {
         val client = PreloadTimelineClient()
         val queueEngine = PlaybackQueueEngine()
@@ -511,12 +548,14 @@ class PointTwoPreloadConsumeTest {
 
     private class RecordingStreamResolver : StreamResolverPort {
         private val resolvedTrackIds = mutableListOf<String>()
+        var failure: Throwable? = null
 
         override suspend fun resolveStream(
             trackId: String,
             quality: AudioQuality
         ): Result<StreamInfo> {
             synchronized(resolvedTrackIds) { resolvedTrackIds.add(trackId) }
+            failure?.let { return Result.failure(it) }
             return Result.success(StreamInfo(trackId = trackId, streamUrl = "http://stream.sonara/$trackId.webm"))
         }
 

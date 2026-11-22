@@ -12,9 +12,17 @@ import com.example.sonara.domain.ports.SoundcloudTrackExtractionPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -23,6 +31,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StreamResolverSoundcloudTest {
 
     private class FakeSoundcloudExtractor(
@@ -202,7 +211,7 @@ class StreamResolverSoundcloudTest {
     }
 
     @Test
-    fun `SoundCloud stream caching works - repeated calls for sc ID hit in-memory cache without re-extracting`() = runBlocking {
+    fun `repeated SoundCloud resolutions revalidate availability instead of trusting a cached URL`() = runBlocking {
         val scExtractor = FakeSoundcloudExtractor()
         val resolver = StreamResolverImpl(backendClient = RecordingBackendClient(), soundcloudExtractor = scExtractor)
 
@@ -212,7 +221,7 @@ class StreamResolverSoundcloudTest {
 
         val res2 = resolver.resolveStream("sc:cached123")
         assertTrue(res2.isSuccess)
-        assertEquals("Second call must hit cache", 1, scExtractor.calls.get())
+        assertEquals("Second call must revalidate availability", 2, scExtractor.calls.get())
         assertEquals(res1.getOrNull()?.streamUrl, res2.getOrNull()?.streamUrl)
     }
 
@@ -236,19 +245,26 @@ class StreamResolverSoundcloudTest {
     }
 
     @Test
-    fun `concurrent resolutions for same sc ID join in-flight leader`() = runBlocking {
+    fun `concurrent resolutions for same sc ID join in-flight leader`() = runTest {
         val releaseLeader = CompletableDeferred<Unit>()
         val scExtractor = FakeSoundcloudExtractor(
             onExtract = {
                 releaseLeader.await()
             }
         )
-        val resolver = StreamResolverImpl(backendClient = RecordingBackendClient(), soundcloudExtractor = scExtractor)
+        val resolver = StreamResolverImpl(
+            backendClient = RecordingBackendClient(), soundcloudExtractor = scExtractor,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
 
-        val firstDeferred = async(Dispatchers.Default) { resolver.resolveStream("sc:concurrent") }
-        val secondDeferred = async(Dispatchers.Default) { resolver.resolveStream("sc:concurrent") }
+        val firstDeferred = async { resolver.resolveStream("sc:concurrent") }
+        runCurrent()
+        val secondDeferred = async { resolver.resolveStream("sc:concurrent") }
+        runCurrent()
+        assertEquals(1, scExtractor.calls.get())
 
         releaseLeader.complete(Unit)
+        advanceUntilIdle()
 
         val res1 = firstDeferred.await()
         val res2 = secondDeferred.await()
@@ -257,5 +273,83 @@ class StreamResolverSoundcloudTest {
         assertTrue(res2.isSuccess)
         assertEquals("In-flight deduplication must result in only 1 extractor call", 1, scExtractor.calls.get())
         assertEquals(res1.getOrNull()?.streamUrl, res2.getOrNull()?.streamUrl)
+    }
+
+    @Test
+    fun `cancelled leader lets active followers elect one replacement and clears the registry`() = runTest {
+        val cleanup = CompletableDeferred<Unit>()
+        val finishReplacement = CompletableDeferred<Unit>()
+        var entered = 0
+        val extractor = FakeSoundcloudExtractor(onExtract = {
+            if (++entered == 1) {
+                try { awaitCancellation() }
+                finally { withContext(NonCancellable) { cleanup.await() } }
+            } else {
+                finishReplacement.await()
+            }
+        })
+        val resolver = StreamResolverImpl(
+            backendClient = RecordingBackendClient(), soundcloudExtractor = extractor,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val leader = async { resolver.resolveStream("sc:7") }
+        runCurrent()
+        val firstFollower = async { resolver.resolveStream("sc:7") }
+        runCurrent()
+        leader.cancel()
+        runCurrent()
+        val lateFollower = async { resolver.resolveStream("sc:7") }
+        runCurrent()
+        assertEquals(1, entered)
+
+        cleanup.complete(Unit)
+        runCurrent()
+        assertEquals("Exactly one replacement leader", 2, entered)
+        finishReplacement.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(leader.isCancelled)
+        assertTrue(firstFollower.await().isSuccess)
+        assertTrue(lateFollower.await().isSuccess)
+
+        assertTrue(resolver.resolveStream("sc:7").isSuccess)
+        assertEquals("Completed work must not remain registered", 3, entered)
+    }
+
+    @Test
+    fun `cancelling an actual playback follower leaves the leader and other follower active`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val extractor = FakeSoundcloudExtractor(onExtract = { release.await() })
+        val resolver = StreamResolverImpl(
+            backendClient = RecordingBackendClient(), soundcloudExtractor = extractor,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val leader = async { resolver.resolveStream("sc:7") }
+        runCurrent()
+        val cancelledFollower = async { resolver.resolveStream("sc:7") }
+        val activeFollower = async { resolver.resolveStream("sc:7") }
+        runCurrent()
+        cancelledFollower.cancelAndJoin()
+        assertFalse(leader.isCancelled)
+        assertFalse(activeFollower.isCancelled)
+        assertEquals(1, extractor.calls.get())
+        release.complete(Unit)
+        assertTrue(leader.await().isSuccess)
+        assertTrue(activeFollower.await().isSuccess)
+        assertTrue(cancelledFollower.isCancelled)
+    }
+
+    @Test
+    fun `exceptional completion does not leave stale shared work registered`() = runTest {
+        var entered = 0
+        val extractor = FakeSoundcloudExtractor(onExtract = {
+            if (++entered == 1) throw IllegalStateException("controlled extractor failure")
+        })
+        val resolver = StreamResolverImpl(
+            backendClient = RecordingBackendClient(), soundcloudExtractor = extractor,
+            ioDispatcher = StandardTestDispatcher(testScheduler)
+        )
+        assertTrue(resolver.resolveStream("sc:7").isFailure)
+        assertTrue(resolver.resolveStream("sc:7").isSuccess)
+        assertEquals(2, entered)
     }
 }

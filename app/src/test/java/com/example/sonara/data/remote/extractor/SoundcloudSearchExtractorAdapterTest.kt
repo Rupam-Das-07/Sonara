@@ -31,12 +31,14 @@ import java.io.IOException
 
 class SoundcloudSearchExtractorAdapterTest {
 
+    private val availabilityCache = SoundcloudMetadataCache()
+
     private class NoOpDownloader : Downloader() {
         override fun execute(request: Request): Response =
             Response(200, "OK", emptyMap(), "", "")
     }
 
-    private class FakeSearchExtractor(
+    private inner class FakeSearchExtractor(
         val fakeItems: List<InfoItem> = emptyList(),
         val onFetchError: Exception? = null
     ) : SearchExtractor(
@@ -51,6 +53,15 @@ class SoundcloudSearchExtractorAdapterTest {
     ) {
         override fun onFetchPage(downloader: Downloader) {
             if (onFetchError != null) throw onFetchError
+            // Mapping fixtures explicitly model full provider metadata for eligible items.
+            val metadata = fakeItems.filterIsInstance<StreamInfoItem>()
+                .filter { it.contentAvailability != ContentAvailability.UNKNOWN }
+                .mapIndexed { index, item ->
+                    soundcloudTrackJson(
+                        id = (index + 1).toString(), url = item.url
+                    )
+                }
+            availabilityCache.observeFixture("""{"collection":[${metadata.joinToString(",")}]}""")
         }
         override fun getSearchSuggestion(): String = ""
         override fun isCorrectedSearch(): Boolean = false
@@ -95,6 +106,7 @@ class SoundcloudSearchExtractorAdapterTest {
         var factoryCalled = false
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 factoryCalled = true
@@ -118,6 +130,7 @@ class SoundcloudSearchExtractorAdapterTest {
         var factoryCalled = false
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 factoryCalled = true
@@ -154,6 +167,7 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = { FakeSearchExtractor(fakeItems = listOf(item)) }
         )
@@ -182,6 +196,7 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = { FakeSearchExtractor(fakeItems = listOf(item)) }
         )
@@ -200,6 +215,7 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = { FakeSearchExtractor(fakeItems = listOf(item)) }
         )
@@ -232,6 +248,7 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 FakeSearchExtractor(fakeItems = listOf(freeItem, membershipItem, paidItem))
@@ -247,7 +264,7 @@ class SoundcloudSearchExtractorAdapterTest {
     }
 
     @Test
-    fun `unknown content availability is preserved for stream resolution`() = runTest {
+    fun `unknown content availability without authoritative metadata is hidden`() = runTest {
         val unknownItem = createStreamInfoItem(
             url = "https://soundcloud.com/artist/unknown-avail-song",
             name = "Unknown Availability Song",
@@ -256,14 +273,14 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = { FakeSearchExtractor(fakeItems = listOf(unknownItem)) }
         )
 
         val result = adapter.searchSongs("query")
         assertTrue(result.isSuccess)
-        assertEquals(1, result.getOrNull()?.size)
-        assertEquals("Unknown Availability Song", result.getOrNull()?.first()?.title)
+        assertTrue(result.getOrThrow().isEmpty())
     }
 
     // ─── 4. Empty Result & NothingFoundException Translation ──────────────────
@@ -272,6 +289,7 @@ class SoundcloudSearchExtractorAdapterTest {
     fun `NothingFoundException during fetchPage translates to successful empty list`() = runTest {
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 FakeSearchExtractor(
@@ -293,6 +311,7 @@ class SoundcloudSearchExtractorAdapterTest {
     fun `network IOException maps to SonaraException NetworkException`() = runTest {
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 FakeSearchExtractor(onFetchError = IOException("Connection reset by peer"))
@@ -312,6 +331,7 @@ class SoundcloudSearchExtractorAdapterTest {
     fun `ParsingException maps to SonaraException ParsingException`() = runTest {
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 FakeSearchExtractor(onFetchError = ParsingException("Could not parse json response"))
@@ -331,6 +351,7 @@ class SoundcloudSearchExtractorAdapterTest {
     fun `initialization failure maps to SonaraException ProviderUnavailableException`() = runTest {
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.failure(IllegalStateException("Downloader misconfigured")) },
             searchExtractorFactory = { FakeSearchExtractor() }
         )
@@ -344,6 +365,7 @@ class SoundcloudSearchExtractorAdapterTest {
     fun `CancellationException is rethrown without being caught`() = runTest {
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = {
                 throw CancellationException("Search coroutine was cancelled")
@@ -366,6 +388,7 @@ class SoundcloudSearchExtractorAdapterTest {
 
         val adapter = SoundcloudSearchExtractorAdapter(
             downloader = NoOpDownloader(),
+            availabilityCache = availabilityCache,
             initialize = { Result.success(Unit) },
             searchExtractorFactory = { FakeSearchExtractor(fakeItems = items) }
         )

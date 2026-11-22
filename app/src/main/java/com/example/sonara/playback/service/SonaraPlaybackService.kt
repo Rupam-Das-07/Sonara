@@ -1,5 +1,9 @@
 package com.example.sonara.playback.service
 
+import com.example.sonara.domain.model.SelectedAudioStream
+import com.example.sonara.playback.client.toBundle
+import com.example.sonara.playback.client.playbackUriHash
+
 import android.app.PendingIntent
 import android.content.Intent
 import android.util.Log
@@ -19,6 +23,11 @@ import com.example.sonara.domain.model.AudioQuality
 import com.example.sonara.domain.model.PlaybackOrigin
 import com.example.sonara.domain.model.Track
 import com.example.sonara.domain.model.UserPreferences
+import com.example.sonara.domain.repository.SettingsRepository
+import com.example.sonara.playback.client.ResolvedStreamMetadataRegistry
+import com.example.sonara.domain.model.soundcloud.SoundcloudSourceIdentity
+import com.example.sonara.domain.ports.StreamResolverPort
+import com.example.sonara.playback.client.MediaControllerClient
 import com.example.sonara.playback.checkpoint.PlaybackHistoryCoordinator
 import com.example.sonara.playback.client.MediaControllerState
 import com.example.sonara.playback.controller.NextTrackDecision
@@ -36,11 +45,15 @@ import androidx.media3.datasource.cache.CacheDataSource
 import com.example.sonara.playback.player.cache.NextTrackPrefetcher
 import com.example.sonara.playback.player.cache.SonaraMediaCache
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import androidx.media3.common.PlaybackException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +92,35 @@ import kotlinx.coroutines.withContext
  *   If the device does not support hardware EQ, [EqualizerManager.isSupported]
  *   is false and all operations are no-ops — playback is unaffected.
  */
-class SonaraPlaybackService : MediaSessionService() {
+class SonaraPlaybackService() : MediaSessionService() {
+
+    /** Injectable Android boundaries allow JVM tests to execute the actual service transition path. */
+    internal data class QueuePlaybackDependencies(
+        val player: Player,
+        val queue: PlaybackQueueEngine,
+        val resolver: StreamResolverPort,
+        val scope: CoroutineScope,
+        val ioDispatcher: CoroutineDispatcher,
+        val transitionManager: TransitionManager,
+        val publishError: (SessionError) -> Unit,
+        val settingsRepository: SettingsRepository? = null
+    )
+
+    private var queuePlaybackDependencies: QueuePlaybackDependencies? = null
+
+    internal constructor(dependencies: QueuePlaybackDependencies) : this() {
+        queuePlaybackDependencies = dependencies
+        if (dependencies.settingsRepository != null) {
+            observePreferences()
+        }
+    }
+
+    private fun queuePlayer(): Player? = queuePlaybackDependencies?.player ?: exoPlayerHolder?.player
+    private fun playbackQueue(): PlaybackQueueEngine? =
+        queuePlaybackDependencies?.queue ?: (application as? SonaraApp)?.container?.playbackQueueEngine
+    private val settingsRepo: SettingsRepository?
+        get() = queuePlaybackDependencies?.settingsRepository
+            ?: runCatching { (application as? SonaraApp)?.container?.settingsRepository }.getOrNull()
 
     companion object {
         private const val TAG = "SonaraPlaybackService"
@@ -88,6 +129,16 @@ class SonaraPlaybackService : MediaSessionService() {
         const val EXTRA_OPEN_EXPANDED_PLAYER = "app.sonara.music.EXTRA_OPEN_EXPANDED_PLAYER"
         private const val ARTWORK_BOUND_PX = 512
         private const val PRELOAD_DEBOUNCE_MS = 1500L
+
+        /** Called on the player thread: SoundCloud must resolve when the queue advances. */
+        internal fun deferSoundcloudPreload(player: Player, nextTrackId: String): Boolean {
+            if (!SoundcloudSourceIdentity.isSoundcloudTrackId(nextTrackId)) return false
+            val firstPendingIndex = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
+            if (firstPendingIndex < player.mediaItemCount) {
+                player.removeMediaItems(firstPendingIndex, player.mediaItemCount)
+            }
+            return true
+        }
 
         /**
          * Pure controller classification helpers used for authorization decisions
@@ -244,7 +295,8 @@ class SonaraPlaybackService : MediaSessionService() {
 
     /** Thread-safe transition manager coordinating playback generations across service and viewmodel. */
     private val transitionManager: TransitionManager by lazy {
-        (application as? SonaraApp)?.container?.transitionManager ?: TransitionManager()
+        queuePlaybackDependencies?.transitionManager
+            ?: (application as? SonaraApp)?.container?.transitionManager ?: TransitionManager()
     }
     private var activePlaybackJob: kotlinx.coroutines.Job? = null
 
@@ -255,7 +307,8 @@ class SonaraPlaybackService : MediaSessionService() {
     private var isCurrentTrackLiked: Boolean = false
 
     /** Coroutine scope for preference observation within this service's lifecycle. */
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ownedServiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope: CoroutineScope get() = queuePlaybackDependencies?.scope ?: ownedServiceScope
 
     /**
      * Cached value of the stopMusicOnTaskClear preference.
@@ -263,6 +316,19 @@ class SonaraPlaybackService : MediaSessionService() {
      */
     @Volatile
     private var stopMusicOnTaskClear: Boolean = false
+
+    @Volatile
+    internal var activeStreamingQuality: AudioQuality = AudioQuality.AUTO
+
+    internal val qualitySwitchGeneration = AtomicLong(0L)
+
+    @Volatile
+    internal var pendingQualitySwitch: PendingQualitySwitch? = null
+
+    internal val retiredQualitySwitches = ConcurrentLinkedDeque<RetiredQualitySwitch>()
+
+    @Volatile
+    private var lastHandledError: PlaybackException? = null
 
     /**
      * Authoritative ExoPlayer state snapshots published for [playbackHistoryCoordinator].
@@ -297,7 +363,18 @@ class SonaraPlaybackService : MediaSessionService() {
                 }
             })
 
-        val defaultDataSourceFactory = DefaultDataSource.Factory(this, cacheDataSourceFactory)
+        val boundHttpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent(com.example.sonara.data.remote.extractor.NewPipeDownloader.DEFAULT_BROWSER_USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+        val boundCacheFactory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setCacheKeyFactory(com.example.sonara.playback.player.cache.SelectedStreamCache.keyFactory)
+            .setUpstreamDataSourceFactory(boundHttpFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val audioDataSourceFactory = com.example.sonara.playback.player.cache.SelectedStreamCache.factory(
+            cacheDataSourceFactory, boundCacheFactory, streamResolver
+        )
+        val defaultDataSourceFactory = DefaultDataSource.Factory(this, audioDataSourceFactory)
         val playerHolder = ExoPlayerHolder(this, defaultDataSourceFactory)
         exoPlayerHolder = playerHolder
 
@@ -332,7 +409,7 @@ class SonaraPlaybackService : MediaSessionService() {
         }
 
         val prefetcher = NextTrackPrefetcher(
-            cacheDataSourceFactory = cacheDataSourceFactory,
+            cacheDataSourceFactory = audioDataSourceFactory,
             coroutineScope = serviceScope
         )
         nextTrackPrefetcher = prefetcher
@@ -370,75 +447,23 @@ class SonaraPlaybackService : MediaSessionService() {
         }
 
         // Auto-advance & transition listener for instant gapless transitions and lookahead buffering
-        playerHolder.player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                // A gapless AUTOMATIC transition is the ONLY completion signal the track
-                // that just finished will ever get: with next-track prefetching ExoPlayer
-                // slides from A into B with playbackState still STATE_READY, so
-                // onPlaybackStateChanged(STATE_ENDED) never fires for A.
-                //
-                // The coordinator is told FIRST, synchronously, and only then is the
-                // successor's snapshot published. Reversing these two would let the
-                // coordinator's asynchronous collector open B's session — discarding A's
-                // in-flight history row id — before A could be marked completed.
-                //
-                // Only REASON_AUTO qualifies. A user skip arrives as REASON_PLAYLIST_CHANGED
-                // (explicit setMediaItem) or REASON_SEEK and must stay completed=false.
-                val isExtracted = isExtractedVideoMediaItem(mediaItem)
-                if (shouldRecordAutoTransitionHistory(reason, isExtracted)) {
-                    playbackHistoryCoordinator?.onAutoTransitionTo(mediaItem?.mediaId)
-                }
-                publishHistoryPlaybackState()
-                if (mediaItem != null) {
-                    Log.i(TAG, "onMediaItemTransition: mediaId=${mediaItem.mediaId}, reason=$reason")
-                    handleArtworkForMediaItem(mediaItem)
-                    if (isExtracted) {
-                        preloadJob?.cancel()
-                        nextTrackPrefetcher?.cancelActivePrefetch("extracted_video_transition")
-                        val container = (application as? SonaraApp)?.container
-                        val videoTrack = resolveTransitionTrack(
-                            isExtracted = true,
-                            mediaItem = mediaItem,
-                            currentVideoTrack = container?.playbackRouteCoordinator?.currentVideoTrack()
-                        )
-                        if (videoTrack != null) {
-                            observeLikedState(videoTrack)
-                        }
-                    } else {
-                        handleTrackTransition(mediaItem.mediaId, reason)
-                    }
-                }
-            }
+        val playerListener = createPlayerListener()
+        playerHolder.player.addListener(playerListener)
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                // Published BEFORE advanceToNext() so the terminal STATE_ENDED snapshot is
-                // observed for the track that actually ended, not for its successor.
-                publishHistoryPlaybackState()
-                val player = exoPlayerHolder?.player
-                val currentMediaItem = player?.currentMediaItem
-                if (playbackState == Player.STATE_ENDED &&
-                    shouldAdvanceQueueOnEnded(
-                        isExtractedVideo = isExtractedVideoMediaItem(currentMediaItem),
-                        hasCurrentMediaItem = currentMediaItem != null,
-                        mediaItemCount = player?.mediaItemCount ?: 0,
-                        playWhenReady = player?.playWhenReady == true
-                    )
-                ) {
-                    Log.i(TAG, "ExoPlayer reached STATE_ENDED -> advanceToNext()")
-                    advanceToNext()
-                } else if (playbackState == Player.STATE_ENDED) {
-                    Log.d(
-                        TAG,
-                        "Ignoring STATE_ENDED without an active playing native item: " +
-                            "hasItem=${currentMediaItem != null}, count=${player?.mediaItemCount ?: 0}, " +
-                            "playWhenReady=${player?.playWhenReady == true}"
-                    )
+        (playerHolder.player as? androidx.media3.exoplayer.ExoPlayer)?.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onPlayerError(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                error: PlaybackException
+            ) {
+                val producingTrackId = try {
+                    if (!eventTime.timeline.isEmpty && eventTime.windowIndex >= 0 && eventTime.windowIndex < eventTime.timeline.windowCount) {
+                        val window = androidx.media3.common.Timeline.Window()
+                        eventTime.timeline.getWindow(eventTime.windowIndex, window).mediaItem?.mediaId
+                    } else null
+                } catch (_: Exception) {
+                    null
                 }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                // Drives the coordinator's "actual playing time" accumulation.
-                publishHistoryPlaybackState()
+                dispatchPlaybackError(producingTrackId = producingTrackId, error = error)
             }
         })
 
@@ -685,14 +710,12 @@ class SonaraPlaybackService : MediaSessionService() {
     }
 
     /**
-     * Observe the settings repository for EQ and task-clear preferences.
+     * Observe the settings repository for EQ, task-clear, and streaming quality preferences.
      * Applied immediately on first emission and on every subsequent change.
      */
     private fun observePreferences() {
-        val settingsRepository = runCatching {
-            (application as? SonaraApp)?.container?.settingsRepository
-        }.getOrNull() ?: run {
-            Log.w(TAG, "SettingsRepository not available — using defaults for EQ / task-clear")
+        val settingsRepository = settingsRepo ?: run {
+            Log.w(TAG, "SettingsRepository not available — using defaults for EQ / task-clear / streaming quality")
             return
         }
 
@@ -710,6 +733,14 @@ class SonaraPlaybackService : MediaSessionService() {
             .distinctUntilChanged()
             .onEach { (enabled, bandGains, _) ->
                 applyEqualizerPreferences(enabled, bandGains)
+            }
+            .launchIn(serviceScope)
+
+        settingsRepository.getUserPreferences()
+            .map { it.streamingQuality }
+            .distinctUntilChanged()
+            .onEach { quality ->
+                handleLiveStreamingQualityChange(quality)
             }
             .launchIn(serviceScope)
     }
@@ -844,9 +875,9 @@ class SonaraPlaybackService : MediaSessionService() {
         )
     }
 
-    private fun advanceToNext() {
-        val qe = (application as? SonaraApp)?.container?.playbackQueueEngine ?: return
-        val currentTrackId = exoPlayerHolder?.player?.currentMediaItem?.mediaId
+    internal fun advanceToNext() {
+        val qe = playbackQueue() ?: return
+        val currentTrackId = queuePlayer()?.currentMediaItem?.mediaId
         val decision = qe.advance(fromTrackId = currentTrackId)
         val gen = transitionManager.nextGeneration()
         activePlaybackJob?.cancel()
@@ -854,19 +885,19 @@ class SonaraPlaybackService : MediaSessionService() {
 
         when (decision) {
             is NextTrackDecision.PlayTrack -> {
-                exoPlayerHolder?.player?.pause()
+                queuePlayer()?.pause()
                 playTrackInternal(decision.track, gen)
             }
             is NextTrackDecision.ReplayCurrent -> {
-                exoPlayerHolder?.player?.seekTo(0L)
-                exoPlayerHolder?.player?.play()
+                queuePlayer()?.seekTo(0L)
+                queuePlayer()?.play()
             }
             is NextTrackDecision.NeedRecommendations -> {
-                exoPlayerHolder?.player?.pause()
+                queuePlayer()?.pause()
                 fetchRecommendationsAndAdvance(decision.seedTrackId, gen)
             }
             is NextTrackDecision.StopPlayback -> {
-                exoPlayerHolder?.player?.pause()
+                queuePlayer()?.pause()
             }
         }
     }
@@ -906,9 +937,9 @@ class SonaraPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun advanceToPrevious() {
-        val player = exoPlayerHolder?.player ?: return
-        val qe = (application as? SonaraApp)?.container?.playbackQueueEngine ?: return
+    internal fun advanceToPrevious() {
+        val player = queuePlayer() ?: return
+        val qe = playbackQueue() ?: return
         val currentPos = player.currentPosition
         val decision = qe.previous(currentPos)
         val gen = transitionManager.nextGeneration()
@@ -930,42 +961,68 @@ class SonaraPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun playTrackInternal(track: Track, generation: Long = transitionManager.currentGeneration()) {
+    private fun playTrackInternal(
+        track: Track,
+        generation: Long = transitionManager.currentGeneration()
+    ) {
         val container = (application as? SonaraApp)?.container
         val downloadRepo = container?.downloadRepository
         val settingsRepo = container?.settingsRepository
+        val retainedTrackId = queuePlayer()?.currentMediaItem?.mediaId
 
         activePlaybackJob?.cancel()
         preloadJob?.cancel()
         nextTrackPrefetcher?.cancelActivePrefetch("play_track_internal")
-        activePlaybackJob = serviceScope.launch(Dispatchers.IO) {
+        activePlaybackJob = serviceScope.launch(queuePlaybackDependencies?.ioDispatcher ?: Dispatchers.IO) {
             // 1. Check local download
-            val localFilePath = downloadRepo?.getDownloadedFileUri(track.id)
+            val localFilePath = if (SoundcloudSourceIdentity.isSoundcloudTrackId(track.id)) null
+                else downloadRepo?.getDownloadedFileUri(track.id)
             if (localFilePath != null && localFilePath.isNotBlank()) {
                 if (!transitionManager.isAuthoritative(generation) || !isActive) {
                     Log.d(TAG, "Dropping stale offline playback commit for ${track.title} [gen=$generation]")
                     return@launch
                 }
                 Log.i(TAG, "playTrackInternal: Playing offline downloaded track ${track.title}")
+                val downloadInfo = downloadRepo?.getDownload(track.id)
+                val dlTier = downloadInfo?.quality?.name
+                val dlNominal = if (downloadInfo?.quality == AudioQuality.VERY_HIGH) 320 else 160
                 withContext(Dispatchers.Main) {
                     if (transitionManager.isAuthoritative(generation)) {
-                        setPlayerMediaItem(track, "file://$localFilePath")
+                        setPlayerMediaItem(
+                            track = track,
+                            streamUrl = "file://$localFilePath",
+                            qualityTier = dlTier,
+                            provider = "offline",
+                            nominalBitrateKbps = dlNominal
+                        )
                     }
                 }
                 return@launch
             }
 
             // 2. Resolve remote stream
-            val quality = settingsRepo?.getUserPreferences()?.firstOrNull()?.streamingQuality ?: AudioQuality.AUTO
+            val quality = activeStreamingQuality
             val durationSec = if (track.durationMs > 0) (track.durationMs / 1000).toInt() else 0
-            val streamResolver = (application as? SonaraApp)?.container?.streamResolver ?: StreamResolverImpl()
-            val streamResult = streamResolver.resolveStream(
+            val streamResolver = queuePlaybackDependencies?.resolver ?: container?.streamResolver ?: StreamResolverImpl()
+            var streamResult = streamResolver.resolveStream(
                 trackId = track.id,
                 quality = quality,
                 title = track.title,
                 artist = track.artist,
                 durationSeconds = durationSec
             )
+
+            // If resolution with preferred quality failed and track is not SoundCloud, negotiate fallback to AUTO baseline
+            if (streamResult.isFailure && quality != AudioQuality.AUTO && !SoundcloudSourceIdentity.isSoundcloudTrackId(track.id)) {
+                Log.i(TAG, "Stream resolution with quality $quality failed for ${track.title}, negotiating fallback to AUTO baseline")
+                streamResult = streamResolver.resolveStream(
+                    trackId = track.id,
+                    quality = AudioQuality.AUTO,
+                    title = track.title,
+                    artist = track.artist,
+                    durationSeconds = durationSec
+                )
+            }
 
             if (!transitionManager.isAuthoritative(generation) || !isActive) {
                 Log.d(TAG, "Dropping stale stream resolution for ${track.title} [gen=$generation]")
@@ -980,11 +1037,51 @@ class SonaraPlaybackService : MediaSessionService() {
                 withContext(Dispatchers.Main) {
                     if (transitionManager.isAuthoritative(generation)) {
                         val mimeType = streamInfo.format.takeIf { it == MimeTypes.APPLICATION_M3U8 }
-                        setPlayerMediaItem(track, streamInfo.streamUrl, mimeType)
+                        setPlayerMediaItem(
+                            track = track,
+                            streamUrl = streamInfo.streamUrl,
+                            mimeType = mimeType,
+                            qualityTier = streamInfo.qualityTier,
+                            provider = streamInfo.provider,
+                            nominalBitrateKbps = streamInfo.bitrateKbps,
+                            selectedStream = streamInfo.selectedStream
+                        )
                     }
                 }
             }.onFailure { error ->
                 Log.e(TAG, "playTrackInternal stream resolution failed for ${track.title}: ${error.message}")
+                withContext(Dispatchers.Main) {
+                    if (!transitionManager.isAuthoritative(generation)) return@withContext
+                    val player = queuePlayer() ?: return@withContext
+                    val qe = playbackQueue() ?: return@withContext
+                    if (qe.currentTrack?.id != track.id || player.currentMediaItem?.mediaId != retainedTrackId) {
+                        return@withContext
+                    }
+                    player.pause()
+                    val reconciled = retainedTrackId == null ||
+                        qe.recoverFailedTransition(track.id, retainedTrackId)
+                    if (!reconciled) {
+                        Log.w(TAG, "Failed selection no longer has a retained queue entry [gen=$generation]")
+                    }
+                    publishHistoryPlaybackState()
+                    val extras = android.os.Bundle().apply {
+                        putLong(MediaControllerClient.EXTRA_REQUEST_GENERATION, generation)
+                        putString(MediaControllerClient.EXTRA_RETAINED_TRACK_ID, retainedTrackId)
+                    }
+                    val defaultMsg = if (SoundcloudSourceIdentity.isSoundcloudTrackId(track.id)) {
+                        "SoundCloud availability could not be verified"
+                    } else {
+                        "Stream resolution failed"
+                    }
+                    val failure = SessionError(
+                        SessionError.ERROR_UNKNOWN,
+                        "Could not play ${track.title}: ${error.message ?: defaultMsg}. " +
+                            if (reconciled) "Use Next or choose another track." else "Choose another track to continue.",
+                        extras
+                    )
+                    val injected = queuePlaybackDependencies
+                    if (injected != null) injected.publishError(failure) else mediaSession?.sendError(failure)
+                }
             }
         }
     }
@@ -1119,7 +1216,16 @@ class SonaraPlaybackService : MediaSessionService() {
         bytes
     }
 
-    private fun buildMediaItem(track: Track, streamUrl: String, artworkBytes: ByteArray? = null, mimeType: String? = null): androidx.media3.common.MediaItem {
+    private fun buildMediaItem(
+        track: Track,
+        streamUrl: String,
+        artworkBytes: ByteArray? = null,
+        mimeType: String? = null,
+        qualityTier: String? = null,
+        provider: String? = null,
+        nominalBitrateKbps: Int? = null,
+        selectedStream: SelectedAudioStream? = null
+    ): androidx.media3.common.MediaItem {
         val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -1137,11 +1243,35 @@ class SonaraPlaybackService : MediaSessionService() {
         }
 
         val requestExtras = android.os.Bundle().apply {
+            if (streamUrl.isNotBlank()) {
+                putString(com.example.sonara.playback.client.MediaControllerClient.EXTRA_PLAYBACK_URI_HASH, playbackUriHash(streamUrl))
+            }
+            selectedStream?.let {
+                putBundle(com.example.sonara.playback.client.MediaControllerClient.EXTRA_SELECTED_STREAM, it.toBundle())
+            }
             if (mimeType != null) {
                 putString(com.example.sonara.playback.client.MediaControllerClient.EXTRA_MIME_TYPE, mimeType)
             }
+            if (qualityTier != null) {
+                putString(com.example.sonara.playback.client.MediaControllerClient.EXTRA_QUALITY_TIER, qualityTier)
+            }
+            if (provider != null) {
+                putString(com.example.sonara.playback.client.MediaControllerClient.EXTRA_PROVIDER, provider)
+            }
+            if (nominalBitrateKbps != null && nominalBitrateKbps > 0) {
+                putInt(com.example.sonara.playback.client.MediaControllerClient.EXTRA_NOMINAL_BITRATE, nominalBitrateKbps)
+            }
         }
         metadataBuilder.setExtras(requestExtras)
+
+        com.example.sonara.playback.client.ResolvedStreamMetadataRegistry.register(
+            mediaId = track.id,
+            qualityTier = qualityTier,
+            provider = provider,
+            nominalBitrateKbps = nominalBitrateKbps,
+            selectedStream = selectedStream,
+            streamUrl = streamUrl
+        )
 
         return androidx.media3.common.MediaItem.Builder()
             .setMediaId(track.id)
@@ -1163,10 +1293,29 @@ class SonaraPlaybackService : MediaSessionService() {
             .build()
     }
 
-    private fun setPlayerMediaItem(track: Track, streamUrl: String, mimeType: String? = null) {
-        val player = exoPlayerHolder?.player ?: return
+    private fun setPlayerMediaItem(
+        track: Track,
+        streamUrl: String,
+        mimeType: String? = null,
+        qualityTier: String? = null,
+        provider: String? = null,
+        nominalBitrateKbps: Int? = null,
+        selectedStream: SelectedAudioStream? = null
+    ) {
+        retireActiveQualitySwitch()
+        lastHandledError = null
+        val player = queuePlayer() ?: return
         val cachedBytes = track.artworkUrl?.let { artworkCache.get(it) }
-        val mediaItem = buildMediaItem(track, streamUrl, cachedBytes, mimeType)
+        val mediaItem = buildMediaItem(
+            track = track,
+            streamUrl = streamUrl,
+            artworkBytes = cachedBytes,
+            mimeType = mimeType,
+            qualityTier = qualityTier,
+            provider = provider,
+            nominalBitrateKbps = nominalBitrateKbps,
+            selectedStream = selectedStream
+        )
         if (cachedBytes != null && cachedBytes.isNotEmpty()) {
             forwardingPlayer?.setArtworkDataForMediaId(track.id, cachedBytes)
         }
@@ -1181,12 +1330,11 @@ class SonaraPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun handleTrackTransition(newTrackId: String, reason: Int) {
+    internal fun handleTrackTransition(newTrackId: String, reason: Int) {
         nextTrackPrefetcher?.cancelActivePrefetch("track_transition")
-        val player = exoPlayerHolder?.player ?: return
+        val player = queuePlayer() ?: return
         if (!shouldHandleNativeTrackTransition(isExtractedVideoMediaItem(player.currentMediaItem))) return
-        val container = (application as? SonaraApp)?.container
-        val qe = container?.playbackQueueEngine ?: return
+        val qe = playbackQueue() ?: return
 
         // Gate qe.advance() strictly to natural auto-advance or seek-in-playlist.
         // Explicit setMediaItem() transitions deliver reason = MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED (3),
@@ -1194,8 +1342,11 @@ class SonaraPlaybackService : MediaSessionService() {
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
             (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && player.currentMediaItemIndex > 0)) {
             if (qe.currentTrack?.id != newTrackId) {
+                retireActiveQualitySwitch()
                 qe.advance(fromTrackId = qe.currentTrack?.id)
             }
+        } else if (qe.currentTrack?.id != newTrackId) {
+            retireActiveQualitySwitch()
         }
 
         if (player.currentMediaItemIndex > 0) {
@@ -1214,15 +1365,14 @@ class SonaraPlaybackService : MediaSessionService() {
 
     private fun preloadNextTrackAhead() {
         preloadJob?.cancel()
-        val player = exoPlayerHolder?.player ?: return
+        val player = queuePlayer() ?: return
+        val qe = playbackQueue() ?: return
         val container = (application as? SonaraApp)?.container ?: return
-        val qe = container.playbackQueueEngine
-        val streamResolver = container.streamResolver
+        val streamResolver = queuePlaybackDependencies?.resolver ?: container.streamResolver
         val downloadRepo = container.downloadRepository
-        val settingsRepo = container.settingsRepository
         val discoveryRepo = container.discoveryRepository
 
-        preloadJob = serviceScope.launch(Dispatchers.IO) {
+        preloadJob = serviceScope.launch(queuePlaybackDependencies?.ioDispatcher ?: Dispatchers.IO) {
             try {
                 delay(PRELOAD_DEBOUNCE_MS)
                 var nextTrack = qe.upcomingQueue.firstOrNull() ?: qe.recommendationCache.firstOrNull()
@@ -1237,9 +1387,13 @@ class SonaraPlaybackService : MediaSessionService() {
                 }
                 if (nextTrack == null || nextTrack.id.isBlank()) return@launch
 
+                // A SoundCloud timeline item could auto-play long after its metadata expired.
+                // Leave it in the authoritative queue and use fresh resolution at transition time.
+                var deferPreload = false
                 var alreadyPreloaded = false
                 withContext(Dispatchers.Main) {
-                    if (player.mediaItemCount > 1) {
+                    deferPreload = deferSoundcloudPreload(player, nextTrack.id)
+                    if (!deferPreload && player.mediaItemCount > 1) {
                         if (player.getMediaItemAt(1).mediaId == nextTrack.id) {
                             alreadyPreloaded = true
                         } else {
@@ -1247,6 +1401,7 @@ class SonaraPlaybackService : MediaSessionService() {
                         }
                     }
                 }
+                if (deferPreload) return@launch
                 if (alreadyPreloaded) {
                     Log.d(TAG, "preloadNextTrackAhead: Track ${nextTrack.id} is already preloaded at index 1")
                     return@launch
@@ -1257,11 +1412,19 @@ class SonaraPlaybackService : MediaSessionService() {
                 }
 
                 var preloadedMimeType: String? = null
-                val localFilePath = downloadRepo.getDownloadedFileUri(nextTrack.id)
+                var preloadedQualityTier: String? = null
+                var preloadedProvider: String? = null
+                var preloadedBitrateKbps: Int? = null
+                var preloadedSelectedStream: SelectedAudioStream? = null
+                val localFilePath = downloadRepo?.getDownloadedFileUri(nextTrack.id)
                 val streamUrl = if (localFilePath != null && localFilePath.isNotBlank()) {
+                    val dlInfo = downloadRepo?.getDownload(nextTrack.id)
+                    preloadedQualityTier = dlInfo?.quality?.name
+                    preloadedProvider = "offline"
+                    preloadedBitrateKbps = if (dlInfo?.quality == AudioQuality.VERY_HIGH) 320 else 160
                     "file://$localFilePath"
                 } else {
-                    val quality = settingsRepo.getUserPreferences().firstOrNull()?.streamingQuality ?: AudioQuality.AUTO
+                    val quality = activeStreamingQuality
                     val durationSec = if (nextTrack.durationMs > 0) (nextTrack.durationMs / 1000).toInt() else 0
                     val streamInfo = streamResolver.resolveStream(
                         trackId = nextTrack.id,
@@ -1271,6 +1434,10 @@ class SonaraPlaybackService : MediaSessionService() {
                         durationSeconds = durationSec
                     ).getOrNull()
                     preloadedMimeType = streamInfo?.format?.takeIf { it == MimeTypes.APPLICATION_M3U8 }
+                    preloadedQualityTier = streamInfo?.qualityTier
+                    preloadedProvider = streamInfo?.provider
+                    preloadedBitrateKbps = streamInfo?.bitrateKbps
+                    preloadedSelectedStream = streamInfo?.selectedStream
                     streamInfo?.streamUrl
                 }
 
@@ -1278,9 +1445,20 @@ class SonaraPlaybackService : MediaSessionService() {
 
                 if (streamUrl != null && isActive) {
                     withContext(Dispatchers.Main) {
-                        val p = exoPlayerHolder?.player ?: return@withContext
+                        val p = queuePlayer() ?: return@withContext
                         if (p.mediaItemCount == 1 && qe.currentTrack?.id != nextTrack.id) {
-                            p.addMediaItem(buildMediaItem(nextTrack, streamUrl, preloadedArtworkBytes, preloadedMimeType))
+                            p.addMediaItem(
+                                buildMediaItem(
+                                    track = nextTrack,
+                                    streamUrl = streamUrl,
+                                    artworkBytes = preloadedArtworkBytes,
+                                    mimeType = preloadedMimeType,
+                                    qualityTier = preloadedQualityTier,
+                                    provider = preloadedProvider,
+                                    nominalBitrateKbps = preloadedBitrateKbps,
+                                    selectedStream = preloadedSelectedStream
+                                )
+                            )
                             Log.i(TAG, "Preloaded next track into ExoPlayer: ${nextTrack.title} t=${System.currentTimeMillis()}")
                             val gen = transitionManager.currentGeneration()
                             nextTrackPrefetcher?.prefetch(
@@ -1302,4 +1480,391 @@ class SonaraPlaybackService : MediaSessionService() {
     private fun updatedMediaItemsContainExtractedVideo(
         mediaItems: List<androidx.media3.common.MediaItem>
     ): Boolean = mediaItems.any { isExtractedVideoMediaItem(it) }
+
+    internal fun createPlayerListener(): Player.Listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            val isExtracted = isExtractedVideoMediaItem(mediaItem)
+            if (shouldRecordAutoTransitionHistory(reason, isExtracted)) {
+                playbackHistoryCoordinator?.onAutoTransitionTo(mediaItem?.mediaId)
+            }
+            publishHistoryPlaybackState()
+            if (mediaItem != null) {
+                Log.i(TAG, "onMediaItemTransition: mediaId=${mediaItem.mediaId}, reason=$reason")
+                handleArtworkForMediaItem(mediaItem)
+                if (isExtracted) {
+                    preloadJob?.cancel()
+                    nextTrackPrefetcher?.cancelActivePrefetch("extracted_video_transition")
+                    val container = (application as? SonaraApp)?.container
+                    val videoTrack = resolveTransitionTrack(
+                        isExtracted = true,
+                        mediaItem = mediaItem,
+                        currentVideoTrack = container?.playbackRouteCoordinator?.currentVideoTrack()
+                    )
+                    if (videoTrack != null) {
+                        observeLikedState(videoTrack)
+                    }
+                } else {
+                    handleTrackTransition(mediaItem.mediaId, reason)
+                }
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            publishHistoryPlaybackState()
+
+            if (playbackState == Player.STATE_BUFFERING) {
+                val pending = pendingQualitySwitch
+                if (pending != null &&
+                    pending.generation == qualitySwitchGeneration.get() &&
+                    pending.capturedTrackGen == transitionManager.currentGeneration()
+                ) {
+                    pending.hasEnteredBuffering = true
+                }
+            } else if (playbackState == Player.STATE_READY) {
+                val pending = pendingQualitySwitch
+                if (pending != null &&
+                    pending.generation == qualitySwitchGeneration.get() &&
+                    pending.capturedTrackGen == transitionManager.currentGeneration() &&
+                    pending.hasEnteredBuffering
+                ) {
+                    val currentItem = queuePlayer()?.currentMediaItem
+                    if (currentItem?.mediaId == pending.targetTrackId) {
+                        val activeUri = currentItem.localConfiguration?.uri ?: currentItem.requestMetadata.mediaUri
+                        val activeUriHash = activeUri?.toString()?.let(::playbackUriHash)
+                            ?: currentItem.mediaMetadata.extras?.getString(MediaControllerClient.EXTRA_PLAYBACK_URI_HASH)
+                            ?: ResolvedStreamMetadataRegistry.get(currentItem.mediaId)?.playbackUriHash
+
+                        if (activeUriHash != null && activeUriHash == pending.targetUriHash) {
+                            val activeIdentity = currentItem.mediaMetadata.extras
+                                ?.getBundle(MediaControllerClient.EXTRA_SELECTED_STREAM)
+                                ?.getString("identity")
+                            val identityMatches = pending.targetStreamIdentity == null || activeIdentity == pending.targetStreamIdentity
+
+                            if (identityMatches) {
+                                Log.i(TAG, "Live streaming quality switch to ${pending.targetQuality} COMMITTED at STATE_READY (hash=${pending.targetUriHash})")
+                                activeStreamingQuality = pending.targetQuality
+                                pendingQualitySwitch = null
+                            }
+                        }
+                    }
+                }
+            }
+
+            val player = queuePlayer()
+            val currentMediaItem = player?.currentMediaItem
+            if (playbackState == Player.STATE_ENDED) {
+                retireActiveQualitySwitch()
+                if (shouldAdvanceQueueOnEnded(
+                        isExtractedVideo = isExtractedVideoMediaItem(currentMediaItem),
+                        hasCurrentMediaItem = currentMediaItem != null,
+                        mediaItemCount = player?.mediaItemCount ?: 0,
+                        playWhenReady = player?.playWhenReady == true
+                    )
+                ) {
+                    Log.i(TAG, "ExoPlayer reached STATE_ENDED -> advanceToNext()")
+                    advanceToNext()
+                } else {
+                    Log.d(
+                        TAG,
+                        "Ignoring STATE_ENDED without an active playing native item: " +
+                            "hasItem=${currentMediaItem != null}, count=${player?.mediaItemCount ?: 0}, " +
+                            "playWhenReady=${player?.playWhenReady == true}"
+                    )
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            dispatchPlaybackError(producingTrackId = null, error = error)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            publishHistoryPlaybackState()
+        }
+    }
+
+    internal fun handleLiveStreamingQualityChange(newQuality: AudioQuality) {
+        Log.i(TAG, "Live streaming quality preference updated: $newQuality (previous: $activeStreamingQuality)")
+        val previousQuality = activeStreamingQuality
+        activeStreamingQuality = newQuality
+
+        invalidatePreloadedNextTrack()
+
+        val player = queuePlayer() ?: return
+        val currentItem = player.currentMediaItem ?: return
+        val qe = playbackQueue() ?: return
+        val currentTrack = qe.currentTrack ?: return
+
+        if (isExtractedVideoMediaItem(currentItem)) return
+        val container = (application as? SonaraApp)?.container
+        val downloadRepo = container?.downloadRepository
+
+        if (previousQuality == newQuality && pendingQualitySwitch == null) {
+            return
+        }
+
+        val thisGen = qualitySwitchGeneration.incrementAndGet()
+        val capturedTrackGen = transitionManager.currentGeneration()
+        val streamResolver = queuePlaybackDependencies?.resolver ?: container?.streamResolver ?: StreamResolverImpl()
+
+        serviceScope.launch(queuePlaybackDependencies?.ioDispatcher ?: Dispatchers.IO) {
+            val localFilePath = downloadRepo?.getDownloadedFileUri(currentTrack.id)
+            if (localFilePath != null && localFilePath.isNotBlank()) {
+                Log.d(TAG, "Current track is offline download, keeping local stream: ${currentTrack.id}")
+                return@launch
+            }
+
+            val durationSec = if (currentTrack.durationMs > 0) (currentTrack.durationMs / 1000).toInt() else 0
+            val resolveResult = streamResolver.resolveStream(
+                trackId = currentTrack.id,
+                quality = newQuality,
+                title = currentTrack.title,
+                artist = currentTrack.artist,
+                durationSeconds = durationSec
+            )
+
+            withContext(Dispatchers.Main) {
+                if (qualitySwitchGeneration.get() != thisGen) {
+                    Log.d(TAG, "Dropping stale quality switch resolution [gen=$thisGen, current=${qualitySwitchGeneration.get()}]")
+                    return@withContext
+                }
+                if (transitionManager.currentGeneration() != capturedTrackGen) {
+                    Log.d(TAG, "Dropping quality switch resolution due to track transition [captured=$capturedTrackGen, current=${transitionManager.currentGeneration()}]")
+                    return@withContext
+                }
+                val activePlayer = queuePlayer() ?: return@withContext
+                val activeItem = activePlayer.currentMediaItem
+                val activeQueue = playbackQueue()
+                if (activeItem == null || activeItem.mediaId != currentTrack.id || activeQueue?.currentTrack?.id != currentTrack.id) {
+                    Log.d(TAG, "Dropping quality switch resolution: active track changed")
+                    return@withContext
+                }
+
+                resolveResult.onSuccess { newStreamInfo ->
+                    if (qualitySwitchGeneration.get() != thisGen || transitionManager.currentGeneration() != capturedTrackGen) {
+                        return@onSuccess
+                    }
+                    val livePlayer = queuePlayer() ?: return@onSuccess
+                    val rollbackItem = livePlayer.currentMediaItem ?: return@onSuccess
+                    val livePos = livePlayer.currentPosition
+                    val livePlayWhenReady = livePlayer.playWhenReady
+
+                    val targetHash = playbackUriHash(newStreamInfo.streamUrl)
+                    val rollbackUrl = rollbackItem.localConfiguration?.uri?.toString()
+                        ?: rollbackItem.requestMetadata.mediaUri?.toString()
+                        ?: ResolvedStreamMetadataRegistry.get(currentTrack.id)?.streamUrl
+                        ?: ""
+                    val rollbackMeta = ResolvedStreamMetadataRegistry.get(currentTrack.id)
+
+                    val pending = PendingQualitySwitch(
+                        generation = thisGen,
+                        capturedTrackGen = capturedTrackGen,
+                        targetTrackId = currentTrack.id,
+                        targetQuality = newQuality,
+                        targetUriHash = targetHash,
+                        targetStreamIdentity = newStreamInfo.selectedStream?.identity,
+                        rollbackMediaItem = rollbackItem,
+                        rollbackStreamUrl = rollbackUrl,
+                        rollbackPositionMs = livePos,
+                        rollbackPlayWhenReady = livePlayWhenReady,
+                        rollbackMetadata = rollbackMeta,
+                        hasEnteredBuffering = false
+                    )
+                    pendingQualitySwitch = pending
+
+                    val mimeType = newStreamInfo.format.takeIf { it == MimeTypes.APPLICATION_M3U8 }
+                    val cachedBytes = currentTrack.artworkUrl?.let { artworkCache.get(it) }
+                    val replacementItem = buildMediaItem(
+                        track = currentTrack,
+                        streamUrl = newStreamInfo.streamUrl,
+                        artworkBytes = cachedBytes,
+                        mimeType = mimeType,
+                        qualityTier = newStreamInfo.qualityTier,
+                        provider = newStreamInfo.provider,
+                        nominalBitrateKbps = newStreamInfo.bitrateKbps,
+                        selectedStream = newStreamInfo.selectedStream
+                    )
+
+                    livePlayer.setMediaItem(replacementItem, livePos)
+                    livePlayer.prepare()
+                    livePlayer.playWhenReady = livePlayWhenReady
+                }.onFailure { error ->
+                    Log.e(TAG, "Failed to resolve stream for live quality switch: ${error.message}")
+                }
+            }
+        }
+    }
+
+    internal fun invalidatePreloadedNextTrack() {
+        preloadJob?.cancel()
+        nextTrackPrefetcher?.cancelActivePrefetch("quality_switch")
+        val player = queuePlayer() ?: return
+        if (player.mediaItemCount > 1) {
+            player.removeMediaItem(1)
+            Log.d(TAG, "Removed preloaded item at index 1 due to quality switch")
+        }
+        preloadNextTrackAhead()
+    }
+
+    internal fun retireActiveQualitySwitch() {
+        val pending = pendingQualitySwitch ?: return
+        pendingQualitySwitch = null
+
+        val retired = RetiredQualitySwitch(
+            trackId = pending.targetTrackId,
+            capturedTrackGen = pending.capturedTrackGen,
+            qualityGen = pending.generation,
+            targetUriHash = pending.targetUriHash,
+            retiredAtMs = System.currentTimeMillis()
+        )
+        retiredQualitySwitches.addLast(retired)
+
+        val now = System.currentTimeMillis()
+        while (retiredQualitySwitches.size > 4) {
+            retiredQualitySwitches.pollFirst()
+        }
+        val iterator = retiredQualitySwitches.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.retiredAtMs > 5000L) {
+                iterator.remove()
+            }
+        }
+    }
+
+    internal fun dispatchPlaybackError(producingTrackId: String?, error: PlaybackException) {
+        if (lastHandledError === error) {
+            return
+        }
+        lastHandledError = error
+
+        val activeTrackId = playbackQueue()?.currentTrack?.id ?: queuePlayer()?.currentMediaItem?.mediaId
+        val activeTrackGen = transitionManager.currentGeneration()
+        val activeQualityGen = qualitySwitchGeneration.get()
+        val currentPending = pendingQualitySwitch
+
+        if (currentPending != null) {
+            // Guard 1: Superseded quality switch
+            if (currentPending.generation < activeQualityGen) {
+                Log.d(TAG, "Discarding error from older superseded quality switch gen ${currentPending.generation}")
+                if (pendingQualitySwitch?.generation == currentPending.generation) {
+                    pendingQualitySwitch = null
+                }
+                return
+            }
+
+            // Guard 2: Track transition occurred
+            if (currentPending.capturedTrackGen != activeTrackGen || currentPending.targetTrackId != activeTrackId) {
+                retireActiveQualitySwitch()
+                val now = System.currentTimeMillis()
+                val isObsoleteRetiredError = producingTrackId != null &&
+                    producingTrackId != activeTrackId &&
+                    retiredQualitySwitches.any { retired ->
+                        retired.trackId == producingTrackId &&
+                            retired.capturedTrackGen < activeTrackGen &&
+                            (now - retired.retiredAtMs < 5000L)
+                    }
+                if (isObsoleteRetiredError) {
+                    Log.d(TAG, "Discarding obsolete quality-switch error for previous track ${currentPending.targetTrackId}")
+                    return
+                }
+                handleGeneralPlaybackError(error)
+                return
+            }
+
+            // Guard 3: Active replacement stream check
+            val activePlayer = queuePlayer()
+            val activeMediaItem = activePlayer?.currentMediaItem
+            val activeUri = activeMediaItem?.localConfiguration?.uri ?: activeMediaItem?.requestMetadata?.mediaUri
+            val activeUriHash = activeUri?.toString()?.let(::playbackUriHash)
+                ?: activeMediaItem?.mediaMetadata?.extras?.getString(MediaControllerClient.EXTRA_PLAYBACK_URI_HASH)
+                ?: ResolvedStreamMetadataRegistry.get(activeMediaItem?.mediaId)?.playbackUriHash
+
+            if (activeUriHash != null && activeUriHash == currentPending.targetUriHash) {
+                Log.w(TAG, "Active replacement stream failed for track $activeTrackId; executing rollback")
+                pendingQualitySwitch = null
+                executeRollback(currentPending)
+                return
+            } else {
+                Log.w(TAG, "Active base-stream failed for track $activeTrackId; routing to general recovery")
+                pendingQualitySwitch = null
+                handleGeneralPlaybackError(error)
+                return
+            }
+        }
+
+        // When currentPending is null:
+        val now = System.currentTimeMillis()
+        val isObsoleteRetiredError = producingTrackId != null &&
+            producingTrackId != activeTrackId &&
+            retiredQualitySwitches.any { retired ->
+                retired.trackId == producingTrackId &&
+                    retired.capturedTrackGen < activeTrackGen &&
+                    (now - retired.retiredAtMs < 5000L)
+            }
+
+        if (isObsoleteRetiredError) {
+            Log.d(TAG, "Discarding delayed playback error from obsolete quality switch for track $producingTrackId [activeTrack=$activeTrackId]")
+            return
+        }
+
+        handleGeneralPlaybackError(error)
+    }
+
+    internal fun handleGeneralPlaybackError(error: PlaybackException) {
+        Log.e(TAG, "handleGeneralPlaybackError: errorCode=${error.errorCode}, message=${error.message}")
+        val qe = playbackQueue()
+        val activeTrack = qe?.currentTrack
+        val extras = android.os.Bundle().apply {
+            putLong(MediaControllerClient.EXTRA_REQUEST_GENERATION, transitionManager.currentGeneration())
+            activeTrack?.id?.let { putString(MediaControllerClient.EXTRA_RETAINED_TRACK_ID, it) }
+        }
+        val sessionError = SessionError(
+            SessionError.ERROR_UNKNOWN,
+            "Playback error: ${error.message ?: "Unknown playback error"}",
+            extras
+        )
+        val injected = queuePlaybackDependencies
+        if (injected != null) {
+            injected.publishError(sessionError)
+        } else {
+            mediaSession?.sendError(sessionError)
+        }
+    }
+
+    internal fun executeRollback(pending: PendingQualitySwitch) {
+        Log.w(TAG, "Executing rollback to previous stream for track ${pending.targetTrackId}")
+        val player = queuePlayer() ?: return
+
+        val currentTrack = playbackQueue()?.currentTrack
+        if (currentTrack?.id != pending.targetTrackId || transitionManager.currentGeneration() != pending.capturedTrackGen) {
+            Log.w(TAG, "Skipping rollback: track transition occurred")
+            return
+        }
+
+        try {
+            if (pending.rollbackMetadata != null && pending.rollbackStreamUrl.isNotBlank()) {
+                ResolvedStreamMetadataRegistry.register(
+                    mediaId = pending.targetTrackId,
+                    qualityTier = pending.rollbackMetadata.qualityTier,
+                    provider = pending.rollbackMetadata.provider,
+                    nominalBitrateKbps = pending.rollbackMetadata.nominalBitrateKbps,
+                    selectedStream = pending.rollbackMetadata.selectedStream,
+                    streamUrl = pending.rollbackStreamUrl
+                )
+            }
+            player.setMediaItem(pending.rollbackMediaItem, pending.rollbackPositionMs)
+            player.prepare()
+            player.playWhenReady = pending.rollbackPlayWhenReady
+            Log.i(TAG, "Rollback executed successfully for ${pending.targetTrackId} at pos=${pending.rollbackPositionMs}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Rollback execution failed: ${e.message}", e)
+            val playbackException = PlaybackException(
+                "Rollback failed: ${e.message}",
+                e,
+                PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
+            )
+            handleGeneralPlaybackError(playbackException)
+        }
+    }
 }

@@ -243,6 +243,130 @@ class MediaControllerClientAutoQualityTest {
     }
 
     @Test
+    fun `applying a manual video quality preserves audio overrides`() {
+        val audioGroup = TrackGroup(
+            Format.Builder().setId("a_en").setSampleMimeType(MimeTypes.AUDIO_AAC).build()
+        )
+        val videoGroup = TrackGroup(
+            Format.Builder().setId("v_1080").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1920).setHeight(1080).build(),
+            Format.Builder().setId("v_720").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1280).setHeight(720).build()
+        )
+        val tracks = Tracks(
+            listOf(
+                Tracks.Group(audioGroup, true, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                Tracks.Group(videoGroup, true, intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED), booleanArrayOf(false, false))
+            )
+        )
+
+        val initialAudioOverride = TrackSelectionOverride(audioGroup, 0)
+        val initialParams = TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT.buildUpon()
+            .addOverride(initialAudioOverride)
+            .build()
+
+        val state = FakePlayerState(currentTracks = tracks, trackSelectionParameters = initialParams)
+        val player = createPlayer(state)
+        val client = TestableClient(CoroutineScope(testDispatcher))
+        client.handleConnectionSuccess(player)
+
+        val selection = client.applyVideoQuality(VideoQuality.P720)
+        assertEquals(720, selection.selected?.height)
+
+        val resultParams = state.trackSelectionParameters
+        // Audio override must remain intact
+        assertEquals(initialAudioOverride, resultParams.overrides[audioGroup])
+        // Video override set for 720p (index 1)
+        val videoOverride = resultParams.overrides[videoGroup]
+        assertNotNull(videoOverride)
+        assertEquals(listOf(1), videoOverride!!.trackIndices)
+    }
+
+    @Test
+    fun `changing between manual qualities preserves audio overrides`() {
+        val audioGroup = TrackGroup(
+            Format.Builder().setId("a_en").setSampleMimeType(MimeTypes.AUDIO_AAC).build()
+        )
+        val videoGroup = TrackGroup(
+            Format.Builder().setId("v_1080").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1920).setHeight(1080).build(),
+            Format.Builder().setId("v_720").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1280).setHeight(720).build(),
+            Format.Builder().setId("v_360").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(640).setHeight(360).build()
+        )
+        val tracks = Tracks(
+            listOf(
+                Tracks.Group(audioGroup, true, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                Tracks.Group(videoGroup, true, intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED, C.FORMAT_HANDLED), booleanArrayOf(false, false, false))
+            )
+        )
+
+        val initialAudioOverride = TrackSelectionOverride(audioGroup, 0)
+        val initialParams = TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT.buildUpon()
+            .addOverride(initialAudioOverride)
+            .build()
+
+        val state = FakePlayerState(currentTracks = tracks, trackSelectionParameters = initialParams)
+        val player = createPlayer(state)
+        val client = TestableClient(CoroutineScope(testDispatcher))
+        client.handleConnectionSuccess(player)
+
+        // 1. Switch to 720p
+        client.applyVideoQuality(VideoQuality.P720)
+        assertEquals(initialAudioOverride, state.trackSelectionParameters.overrides[audioGroup])
+        assertEquals(listOf(1), state.trackSelectionParameters.overrides[videoGroup]?.trackIndices)
+
+        // 2. Switch from 720p to 1080p
+        client.applyVideoQuality(VideoQuality.P1080)
+        assertEquals(initialAudioOverride, state.trackSelectionParameters.overrides[audioGroup])
+        assertEquals(listOf(0), state.trackSelectionParameters.overrides[videoGroup]?.trackIndices)
+
+        // 3. Switch from 1080p to 360p
+        client.applyVideoQuality(VideoQuality.P360)
+        assertEquals(initialAudioOverride, state.trackSelectionParameters.overrides[audioGroup])
+        assertEquals(listOf(2), state.trackSelectionParameters.overrides[videoGroup]?.trackIndices)
+    }
+
+    @Test
+    fun `decoder capability checker present affirming track allows manual quality override`() {
+        val videoGroup = TrackGroup(
+            Format.Builder().setId("v_720").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1280).setHeight(720).build()
+        )
+        val tracks = Tracks(
+            listOf(
+                Tracks.Group(videoGroup, true, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
+            )
+        )
+        val affirmingChecker = VideoDecoderCapabilityChecker { _, _, _, _, _ -> true }
+        val state = FakePlayerState(currentTracks = tracks)
+        val player = createPlayer(state)
+        val client = TestableClient(CoroutineScope(testDispatcher), capabilityChecker = affirmingChecker)
+        client.handleConnectionSuccess(player)
+
+        val selection = client.applyVideoQuality(VideoQuality.P720)
+        assertNotNull(selection.selected)
+        assertEquals(720, selection.selected?.height)
+        assertTrue(state.trackSelectionParameters.overrides.containsKey(videoGroup))
+    }
+
+    @Test
+    fun `decoder capability checker rejecting track fails closed and disallows manual override`() {
+        val videoGroup = TrackGroup(
+            Format.Builder().setId("v_720").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1280).setHeight(720).build()
+        )
+        val tracks = Tracks(
+            listOf(
+                Tracks.Group(videoGroup, true, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
+            )
+        )
+        val rejectingChecker = VideoDecoderCapabilityChecker { _, _, _, _, _ -> false }
+        val state = FakePlayerState(currentTracks = tracks)
+        val player = createPlayer(state)
+        val client = TestableClient(CoroutineScope(testDispatcher), capabilityChecker = rejectingChecker)
+        client.handleConnectionSuccess(player)
+
+        val selection = client.applyVideoQuality(VideoQuality.P720)
+        assertNull("Rejecting checker must disallow manual override", selection.selected)
+        assertFalse("No video overrides should be added when checker rejects", state.trackSelectionParameters.overrides.containsKey(videoGroup))
+    }
+
+    @Test
     fun `track-group changes recalculate eligibility rather than retaining stale constraints`() {
         val videoGroupA = TrackGroup(
             Format.Builder().setId("va_720").setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1280).setHeight(720).build()
@@ -538,7 +662,7 @@ class MediaControllerClientAutoQualityTest {
 
     private class TestableClient(
         scope: CoroutineScope,
-        capabilityChecker: VideoDecoderCapabilityChecker = VideoQualityResolver.defaultCapabilityChecker
+        capabilityChecker: VideoDecoderCapabilityChecker = VideoDecoderCapabilityChecker { _, _, _, _, _ -> true }
     ) : MediaControllerClient(null, scope, capabilityChecker) {
         override fun canConnect(): Boolean = true
     }

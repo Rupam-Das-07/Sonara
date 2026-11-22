@@ -36,8 +36,16 @@ class StreamResolverImplTest {
                     expiresAt = System.currentTimeMillis() + 3600_000L,
                     format = if (quality == AudioQuality.HIGH || quality == AudioQuality.VERY_HIGH) "audio/mp4" else "audio/webm",
                     codec = if (quality == AudioQuality.HIGH || quality == AudioQuality.VERY_HIGH) "aac" else "opus",
-                    bitrateKbps = if (quality == AudioQuality.HIGH || quality == AudioQuality.VERY_HIGH) 320 else 160,
-                    qualityTier = if (quality == AudioQuality.HIGH || quality == AudioQuality.VERY_HIGH) "HIGH" else "STANDARD",
+                    bitrateKbps = when (quality) {
+                        AudioQuality.VERY_HIGH -> 320
+                        AudioQuality.HIGH -> 160
+                        else -> 160
+                    },
+                    qualityTier = when (quality) {
+                        AudioQuality.VERY_HIGH -> "VERY_HIGH"
+                        AudioQuality.HIGH -> "HIGH"
+                        else -> "STANDARD"
+                    },
                     provider = if (quality == AudioQuality.HIGH || quality == AudioQuality.VERY_HIGH) "jiosaavn" else "youtube"
                 )
             )
@@ -109,6 +117,64 @@ class StreamResolverImplTest {
         val resStdCached = resolver.resolveStream("video123", AudioQuality.AUTO)
         assertTrue(resStdCached.isSuccess)
         assertEquals(2, fakeBackend.callCount)
+    }
+
+    @Test
+    fun `resolveStream caches VERY_HIGH, HIGH and STANDARD separately without cross-pollution`() = runBlocking {
+        val fakeBackend = CountingBackendClient("https://stream/video123")
+        val resolver = StreamResolverImpl(fakeBackend)
+
+        // 1. Resolve STANDARD
+        val resStd = resolver.resolveStream("video123", AudioQuality.AUTO)
+        assertTrue(resStd.isSuccess)
+        assertEquals(1, fakeBackend.callCount)
+        assertEquals("STANDARD", resStd.getOrNull()?.qualityTier)
+
+        // 2. Resolve HIGH -> separate cache, backend call #2
+        val resHigh = resolver.resolveStream("video123", AudioQuality.HIGH)
+        assertTrue(resHigh.isSuccess)
+        assertEquals(2, fakeBackend.callCount)
+        assertEquals("HIGH", resHigh.getOrNull()?.qualityTier)
+        assertEquals(160, resHigh.getOrNull()?.bitrateKbps)
+
+        // 3. Resolve VERY_HIGH -> separate cache, backend call #3
+        val resVeryHigh = resolver.resolveStream("video123", AudioQuality.VERY_HIGH)
+        assertTrue(resVeryHigh.isSuccess)
+        assertEquals(3, fakeBackend.callCount)
+        assertEquals("VERY_HIGH", resVeryHigh.getOrNull()?.qualityTier)
+        assertEquals(320, resVeryHigh.getOrNull()?.bitrateKbps)
+
+        // 4. Re-resolving any must hit its own cache
+        assertEquals("VERY_HIGH", resolver.resolveStream("video123", AudioQuality.VERY_HIGH).getOrNull()?.qualityTier)
+        assertEquals("HIGH", resolver.resolveStream("video123", AudioQuality.HIGH).getOrNull()?.qualityTier)
+        assertEquals("STANDARD", resolver.resolveStream("video123", AudioQuality.AUTO).getOrNull()?.qualityTier)
+        assertEquals("Call count must remain 3 due to cache hits", 3, fakeBackend.callCount)
+    }
+
+    @Test
+    fun `refreshStream invalidates VERY_HIGH, HIGH and STANDARD caches`() = runBlocking {
+        val fakeBackend = CountingBackendClient("https://stream/video123")
+        val resolver = StreamResolverImpl(fakeBackend)
+
+        // Warm all three caches
+        resolver.resolveStream("video123", AudioQuality.AUTO)
+        resolver.resolveStream("video123", AudioQuality.HIGH)
+        resolver.resolveStream("video123", AudioQuality.VERY_HIGH)
+        assertEquals(3, fakeBackend.callCount)
+
+        // Force refresh VERY_HIGH -> must invalidate all three variants
+        val refreshed = resolver.refreshStream("video123", AudioQuality.VERY_HIGH)
+        assertTrue(refreshed.isSuccess)
+        assertEquals(4, fakeBackend.callCount)
+        assertEquals("VERY_HIGH", refreshed.getOrNull()?.qualityTier)
+
+        // Re-resolve HIGH -> was evicted, so backend call #5
+        resolver.resolveStream("video123", AudioQuality.HIGH)
+        assertEquals(5, fakeBackend.callCount)
+
+        // Re-resolve STANDARD -> was evicted, so backend call #6
+        resolver.resolveStream("video123", AudioQuality.AUTO)
+        assertEquals(6, fakeBackend.callCount)
     }
 
     @Test

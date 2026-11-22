@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -70,6 +72,7 @@ fun SettingsScreen(
     onSetRestorePlaybackSession: (Boolean) -> Unit,
     onSetDefaultSearchMode: (SearchMode) -> Unit,
     onSetReduceMotion: (Boolean) -> Unit,
+    onSetHapticFeedbackEnabled: (Boolean) -> Unit = {},
     onSetEqualizerEnabled: (Boolean) -> Unit,
     onSetEqualizerBandGain: (bandIndex: Int, gainMillibels: Int) -> Unit,
     onResetEqualizerGains: () -> Unit,
@@ -114,10 +117,12 @@ fun SettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.background)
+            .background(colors.background),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 760.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = dimensions.spaceLg, vertical = dimensions.spaceMd),
@@ -180,6 +185,13 @@ fun SettingsScreen(
                     checked = state.preferences.reduceMotion,
                     description = stringResource(R.string.setting_reduce_motion_desc),
                     onCheckedChange = onSetReduceMotion
+                )
+                SonaraDivider()
+                SettingsToggleRow(
+                    title = stringResource(R.string.setting_haptic_feedback),
+                    checked = state.preferences.hapticFeedbackEnabled,
+                    description = stringResource(R.string.setting_haptic_feedback_desc),
+                    onCheckedChange = onSetHapticFeedbackEnabled
                 )
             }
 

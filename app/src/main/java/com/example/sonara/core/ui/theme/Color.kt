@@ -81,11 +81,36 @@ data class SonaraColors(
     val success: Color,
     val warning: Color,
     val error: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val favoriteActive: Color = if (isDark) Color(0xFFFF6B81) else Color(0xFFE11D48),
+    // Material 3 Surface Container Hierarchy
+    val surfaceContainerLowest: Color = background,
+    val surfaceContainerLow: Color = surface,
+    val surfaceContainer: Color = surface,
+    val surfaceContainerHigh: Color = surfaceVariant,
+    val surfaceContainerHighest: Color = surfaceVariant,
+    val surfaceDim: Color = background,
+    val surfaceBright: Color = surface,
+    // Material 3 Secondary & Tertiary Roles
+    val secondaryContainer: Color = accentContainer,
+    val onSecondaryContainer: Color = onAccent,
+    val tertiary: Color = accentSoft,
+    val onTertiary: Color = onAccent,
+    val tertiaryContainer: Color = accentContainer,
+    val onTertiaryContainer: Color = onAccent,
+    // Material 3 Error Roles
+    val errorContainer: Color = if (isDark) Color(0xFF491815) else Color(0xFFF9DEDC),
+    val onErrorContainer: Color = if (isDark) Color(0xFFFFDAD6) else Color(0xFF410E0B),
+    // Material 3 Inverse & Scrim Roles
+    val inverseSurface: Color = primaryText,
+    val inverseOnSurface: Color = background,
+    val inversePrimary: Color = if (isDark) accentSoft else accent,
+    val scrim: Color = Color(0xFF000000),
+    val outlineVariant: Color = divider.copy(alpha = if (isDark) 0.55f else 0.45f)
 ) {
     /**
-     * Derives Material 3 ColorScheme directly from SonaraColors,
-     * ensuring a single authoritative source of truth.
+     * Derives complete, authoritative Material 3 ColorScheme directly from SonaraColors,
+     * ensuring all 36 M3 roles are explicitly mapped without fallback to baseline purple.
      */
     fun toMaterialColorScheme(): ColorScheme {
         return if (isDark) {
@@ -94,18 +119,38 @@ data class SonaraColors(
                 onPrimary = onAccent,
                 primaryContainer = accentContainer,
                 onPrimaryContainer = onAccent,
+                inversePrimary = inversePrimary,
                 secondary = accentSoft,
                 onSecondary = onAccent,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = onSecondaryContainer,
+                tertiary = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = onTertiaryContainer,
                 background = background,
                 onBackground = primaryText,
                 surface = surface,
                 onSurface = primaryText,
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = secondaryText,
-                outline = divider,
-                outlineVariant = divider,
+                surfaceTint = accent,
+                inverseSurface = inverseSurface,
+                inverseOnSurface = inverseOnSurface,
                 error = error,
-                onError = SonaraPalette.OnAccentBone
+                onError = SonaraPalette.OnAccentBone,
+                errorContainer = errorContainer,
+                onErrorContainer = onErrorContainer,
+                outline = divider,
+                outlineVariant = outlineVariant,
+                scrim = scrim,
+                surfaceBright = surfaceBright,
+                surfaceDim = surfaceDim,
+                surfaceContainer = surfaceContainer,
+                surfaceContainerHigh = surfaceContainerHigh,
+                surfaceContainerHighest = surfaceContainerHighest,
+                surfaceContainerLow = surfaceContainerLow,
+                surfaceContainerLowest = surfaceContainerLowest
             )
         } else {
             lightColorScheme(
@@ -113,18 +158,38 @@ data class SonaraColors(
                 onPrimary = onAccent,
                 primaryContainer = accentContainer,
                 onPrimaryContainer = SonaraPalette.DarkPrimaryText,
+                inversePrimary = inversePrimary,
                 secondary = accentSoft,
                 onSecondary = onAccent,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = onSecondaryContainer,
+                tertiary = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = onTertiaryContainer,
                 background = background,
                 onBackground = primaryText,
                 surface = surface,
                 onSurface = primaryText,
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = secondaryText,
-                outline = divider,
-                outlineVariant = divider,
+                surfaceTint = accent,
+                inverseSurface = inverseSurface,
+                inverseOnSurface = inverseOnSurface,
                 error = error,
-                onError = SonaraPalette.OnAccentWhite
+                onError = SonaraPalette.OnAccentWhite,
+                errorContainer = errorContainer,
+                onErrorContainer = onErrorContainer,
+                outline = divider,
+                outlineVariant = outlineVariant,
+                scrim = scrim,
+                surfaceBright = surfaceBright,
+                surfaceDim = surfaceDim,
+                surfaceContainer = surfaceContainer,
+                surfaceContainerHigh = surfaceContainerHigh,
+                surfaceContainerHighest = surfaceContainerHighest,
+                surfaceContainerLow = surfaceContainerLow,
+                surfaceContainerLowest = surfaceContainerLowest
             )
         }
     }
@@ -148,7 +213,21 @@ val DarkSonaraColors = SonaraColors(
     success = SonaraPalette.SuccessDark,
     warning = SonaraPalette.WarningDark,
     error = SonaraPalette.ErrorDark,
-    isDark = true
+    isDark = true,
+    favoriteActive = Color(0xFFFF6B81),
+    surfaceContainerLowest = SonaraPalette.PetrolCanvas,
+    surfaceContainerLow = SonaraPalette.PetrolElevatedSurface,
+    surfaceContainer = SonaraPalette.PetrolElevatedSurface,
+    surfaceContainerHigh = SonaraPalette.PetrolSecondarySurface,
+    surfaceContainerHighest = Color(0xFF1D3B3E),
+    surfaceDim = SonaraPalette.PetrolCanvas,
+    surfaceBright = SonaraPalette.PetrolSecondarySurface,
+    secondaryContainer = SonaraPalette.OxideAccentContainerDark,
+    onSecondaryContainer = SonaraPalette.OnAccentBone,
+    tertiary = SonaraPalette.OxideAccentSoft,
+    onTertiary = SonaraPalette.OnAccentBone,
+    tertiaryContainer = SonaraPalette.OxideAccentContainerDark,
+    onTertiaryContainer = SonaraPalette.OnAccentBone
 )
 
 val LightSonaraColors = SonaraColors(
@@ -169,7 +248,21 @@ val LightSonaraColors = SonaraColors(
     success = SonaraPalette.SuccessLight,
     warning = SonaraPalette.WarningLight,
     error = SonaraPalette.ErrorLight,
-    isDark = false
+    isDark = false,
+    favoriteActive = Color(0xFFE11D48),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = SonaraPalette.BoneCanvas,
+    surfaceContainer = SonaraPalette.BoneElevatedSurface,
+    surfaceContainerHigh = SonaraPalette.BoneSecondarySurface,
+    surfaceContainerHighest = Color(0xFFD8CEBF),
+    surfaceDim = SonaraPalette.BoneElevatedSurface,
+    surfaceBright = Color(0xFFFFFFFF),
+    secondaryContainer = SonaraPalette.OxideAccentContainerLight,
+    onSecondaryContainer = SonaraPalette.DarkPrimaryText,
+    tertiary = SonaraPalette.AccentSoftLight,
+    onTertiary = SonaraPalette.OnAccentWhite,
+    tertiaryContainer = SonaraPalette.OxideAccentContainerLight,
+    onTertiaryContainer = SonaraPalette.DarkPrimaryText
 )
 
 val LocalSonaraColors = compositionLocalOf { DarkSonaraColors }

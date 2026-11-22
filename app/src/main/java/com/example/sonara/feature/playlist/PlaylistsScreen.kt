@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,15 +62,20 @@ fun PlaylistsScreen(
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(
-                top = contentPadding.calculateTopPadding(),
-                start = dimensions.spaceLg,
-                end = dimensions.spaceLg
-            )
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    start = dimensions.spaceLg,
+                    end = dimensions.spaceLg
+                )
+        ) {
         Spacer(modifier = Modifier.height(dimensions.spaceSm))
 
         // Top Action Row
@@ -178,6 +184,7 @@ fun PlaylistsScreen(
             }
         }
     }
+}
 }
 
 @Composable

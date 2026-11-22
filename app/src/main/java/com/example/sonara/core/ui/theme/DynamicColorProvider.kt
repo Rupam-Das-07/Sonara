@@ -42,7 +42,7 @@ object DynamicColorProvider {
                 primaryText = scheme.onSurface,
                 secondaryText = scheme.onSurfaceVariant,
                 disabledText = scheme.onSurface.copy(alpha = 0.38f),
-                divider = scheme.outlineVariant,
+                divider = scheme.outline,
                 accent = scheme.primary,
                 accentSoft = scheme.secondary,
                 accentContainer = scheme.primaryContainer,
@@ -53,7 +53,28 @@ object DynamicColorProvider {
                 success = if (darkTheme) SonaraPalette.SuccessDark else SonaraPalette.SuccessLight,
                 warning = if (darkTheme) SonaraPalette.WarningDark else SonaraPalette.WarningLight,
                 error = scheme.error,
-                isDark = darkTheme
+                isDark = darkTheme,
+                favoriteActive = if (darkTheme) scheme.primary else scheme.secondary,
+                surfaceContainerLowest = scheme.surfaceContainerLowest,
+                surfaceContainerLow = scheme.surfaceContainerLow,
+                surfaceContainer = scheme.surfaceContainer,
+                surfaceContainerHigh = scheme.surfaceContainerHigh,
+                surfaceContainerHighest = scheme.surfaceContainerHighest,
+                surfaceDim = scheme.surfaceDim,
+                surfaceBright = scheme.surfaceBright,
+                secondaryContainer = scheme.secondaryContainer,
+                onSecondaryContainer = scheme.onSecondaryContainer,
+                tertiary = scheme.tertiary,
+                onTertiary = scheme.onTertiary,
+                tertiaryContainer = scheme.tertiaryContainer,
+                onTertiaryContainer = scheme.onTertiaryContainer,
+                errorContainer = scheme.errorContainer,
+                onErrorContainer = scheme.onErrorContainer,
+                inverseSurface = scheme.inverseSurface,
+                inverseOnSurface = scheme.inverseOnSurface,
+                inversePrimary = scheme.inversePrimary,
+                scrim = scheme.scrim,
+                outlineVariant = scheme.outlineVariant
             )
         } catch (_: Exception) {
             if (darkTheme) DarkSonaraColors else LightSonaraColors

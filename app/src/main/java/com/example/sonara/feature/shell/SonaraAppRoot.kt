@@ -8,26 +8,44 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.flowWithLifecycle
+import com.example.sonara.feature.profile.ProfileScreen
+import com.example.sonara.feature.profile.ProfileUiState
+import com.example.sonara.feature.profile.ProfileViewModel
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -40,11 +58,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.example.sonara.R
+import com.example.sonara.core.ui.components.TrackContextMenuSheet
+import com.example.sonara.core.ui.haptics.AndroidSonaraHapticFeedback
+import com.example.sonara.core.ui.haptics.LocalSonaraHaptics
 import com.example.sonara.core.ui.motion.LocalReduceMotion
 import com.example.sonara.core.ui.motion.SonaraMotion
 import com.example.sonara.core.ui.theme.SonaraTheme
@@ -134,6 +157,24 @@ private fun systemAnimatorDurationScale(context: android.content.Context): Float
         1f
     }
 
+private val DownloadTrackSaver: Saver<Track?, ArrayList<String?>> = Saver(
+    save = { track ->
+        if (track == null) null
+        else arrayListOf(track.id, track.title, track.artist, track.album, track.durationMs.toString(), track.artworkUrl)
+    },
+    restore = { list ->
+        if (list == null || list.size < 6) null
+        else Track(
+            id = list[0] ?: "",
+            title = list[1] ?: "",
+            artist = list[2] ?: "",
+            album = list[3] ?: "",
+            durationMs = list[4]?.toLongOrNull() ?: 0L,
+            artworkUrl = list[5]
+        )
+    }
+)
+
 /**
  * Root composition shell hosting persistent Desktop MiniPlayer, Navigation, Lyrics Sheet, Playlists, and Screens.
  *
@@ -169,11 +210,29 @@ fun SonaraAppRoot(
      onPlayTrackWithContext: (Track, PlaybackOrigin, List<Track>) -> Unit = { track, origin, _ ->
          onPlayTrackWithOrigin(track, origin)
      },
+    profileViewModel: ProfileViewModel? = null,
     openExpandedPlayerTrigger: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val importFallbackState = remember { kotlinx.coroutines.flow.MutableStateFlow(ImportUiState()) }
     val importState by (importViewModel?.uiState ?: importFallbackState).collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val profileFallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ProfileUiState()) }
+    val profileFlow = remember(profileViewModel, lifecycleOwner) {
+        (profileViewModel?.uiState ?: profileFallback).flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+    }
+    val profileState by profileFlow.collectAsState(initial = ProfileUiState())
+    DisposableEffect(lifecycleOwner, profileViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) profileViewModel?.refreshIdentity()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // Register once, outside the live/outgoing theme shells.
+    val picturePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        profileViewModel?.selectPicture(it?.toString())
+    }
     val playerState by playerViewModel.uiState.collectAsState()
     val libraryState by libraryViewModel.uiState.collectAsState()
     val searchState by searchViewModel.uiState.collectAsState()
@@ -192,6 +251,7 @@ fun SonaraAppRoot(
     val activeVideoViewCount by videoPlaybackViewModel.activeViewCount.collectAsState()
     val activeVideoIsLive by videoPlaybackViewModel.activeIsLive.collectAsState()
     val activeVideoIsUpcoming by videoPlaybackViewModel.activeIsUpcoming.collectAsState()
+    val videoFeedbackMessage by videoPlaybackViewModel.feedbackMessage.collectAsState()
     val activeProgressMap by playerViewModel.activeProgressMap.collectAsState()
     val isVideoDownloadSheetOpen by videoPlaybackViewModel.isVideoDownloadSheetOpen.collectAsState()
     val availableDownloadOptions by videoPlaybackViewModel.availableDownloadOptions.collectAsState()
@@ -216,10 +276,10 @@ fun SonaraAppRoot(
         null
     }
 
-    var currentDestination by remember { mutableStateOf<NavigationDestination>(NavigationDestination.Home) }
-    var previousDestination by remember { mutableStateOf<NavigationDestination>(NavigationDestination.Home) }
-    var isExpandedPlayerOpen by remember { mutableStateOf(false) }
-    var isAudioOutputDialogOpen by remember { mutableStateOf(false) }
+    var navigation by rememberSaveable(stateSaver = ShellNavigationState.Saver) { mutableStateOf(ShellNavigationState()) }
+    val currentDestination = navigation.current
+    var isExpandedPlayerOpen by rememberSaveable { mutableStateOf(false) }
+    var isAudioOutputDialogOpen by rememberSaveable { mutableStateOf(false) }
     var activeVideoId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeVideoTitle by rememberSaveable { mutableStateOf("") }
     var activeVideoArtist by rememberSaveable { mutableStateOf("") }
@@ -252,6 +312,7 @@ fun SonaraAppRoot(
         handledEndedVideoId = null
     }
     fun activateVideoTrack(track: Track) {
+        activeVideoController?.pause()
         activeVideoController = null
         val retainedPos = videoPlaybackViewModel.getIFramePosition(track.id).takeIf { it > 0L }
         activeVideoPlayerState = YouTubePlayerState(
@@ -296,14 +357,8 @@ fun SonaraAppRoot(
     ) {
         if (activeVideoTrack != null) {
             closeVideo()
-        } else if (currentDestination == NavigationDestination.Settings) {
-            currentDestination = if (previousDestination != NavigationDestination.Settings) {
-                previousDestination
-            } else {
-                NavigationDestination.Home
-            }
         } else {
-            currentDestination = NavigationDestination.Home
+            navigation = navigation.back()
         }
     }
 
@@ -351,7 +406,7 @@ fun SonaraAppRoot(
     val isCurrentTrackDownloaded = currentDownloadInfo?.status == com.example.sonara.domain.model.DownloadStatus.DOWNLOADED
     val isCurrentTrackDownloading = currentDownloadInfo?.status == com.example.sonara.domain.model.DownloadStatus.DOWNLOADING || currentDownloadInfo?.status == com.example.sonara.domain.model.DownloadStatus.QUEUED
 
-    var activeDownloadTrack by remember { mutableStateOf<Track?>(null) }
+    var activeDownloadTrack by rememberSaveable(stateSaver = DownloadTrackSaver) { mutableStateOf<Track?>(null) }
 
     val onPresentedPlay: () -> Unit = {
         if (activeVideoTrack != null) {
@@ -464,10 +519,13 @@ fun SonaraAppRoot(
         if (activeVideoTrack == null) {
             playerViewModel.skipToNext()
         } else {
-            if (videoPlaybackState.route == com.example.sonara.feature.video.VideoPlaybackRoute.MEDIA3) {
-                videoPlaybackViewModel.pauseMedia3()
-            } else {
-                activeVideoController?.pause()
+            val isMedia3 = videoPlaybackState.route == com.example.sonara.feature.video.VideoPlaybackRoute.MEDIA3
+            if (VideoPreviousNavigationCoordinator.shouldPauseBeforeNext()) {
+                if (isMedia3) {
+                    videoPlaybackViewModel.pauseMedia3()
+                } else {
+                    activeVideoController?.pause()
+                }
             }
             videoPlaybackViewModel.next { track -> activateVideoTrack(track) }
         }
@@ -589,6 +647,13 @@ fun SonaraAppRoot(
         }
     }
 
+    LaunchedEffect(videoFeedbackMessage) {
+        videoFeedbackMessage?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            videoPlaybackViewModel.clearFeedbackMessage()
+        }
+    }
+
     // The in-app preference is a hard opt-out. The *system* animator scale is deliberately NOT
     // cached here: it can flip mid-session (battery saver, accessibility "remove animations"), and
     // Compose's animation clock honours it live -- a stale "animations are on" read produces a
@@ -603,6 +668,24 @@ fun SonaraAppRoot(
     }
 
     var displayedIsDark by remember { mutableStateOf(targetIsDark) }
+    val view = LocalView.current
+    val hapticFeedbackPreference = settingsState.preferences.hapticFeedbackEnabled
+    val sonaraHaptics = remember(view, hapticFeedbackPreference) {
+        AndroidSonaraHapticFeedback(view, hapticFeedbackPreference)
+    }
+    val activity = remember(view) {
+        generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>()
+            .firstOrNull()
+    }
+    SideEffect {
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !displayedIsDark
+                isAppearanceLightNavigationBars = !displayedIsDark
+            }
+        }
+    }
     var previousIsDark by remember { mutableStateOf(targetIsDark) }
     var isTransitioning by remember { mutableStateOf(false) }
     val rippleProgress = remember { Animatable(1f) }
@@ -610,6 +693,8 @@ fun SonaraAppRoot(
     // Single, permanently mounted Home scroll state. The reveal backdrop gets its own seeded copy
     // so the live list is never re-created (and never re-measured from the top) by a theme change.
     val homeListState = rememberLazyListState()
+    val profileListState = rememberLazyListState()
+    var backdropProfileScroll by remember { mutableStateOf(0 to 0) }
     var backdropScroll by remember { mutableStateOf(0 to 0) }
 
     // Guards against a cancelled reveal (rapid double toggle) tearing down the reveal that replaced
@@ -637,6 +722,7 @@ fun SonaraAppRoot(
         // full-screen for one frame and the reveal is over before it begins.
         rippleProgress.snapTo(0f)
         previousIsDark = displayedIsDark
+        backdropProfileScroll = profileListState.firstVisibleItemIndex to profileListState.firstVisibleItemScrollOffset
         backdropScroll = Pair(
             homeListState.firstVisibleItemIndex,
             homeListState.firstVisibleItemScrollOffset
@@ -682,15 +768,22 @@ fun SonaraAppRoot(
     // One argument list, two mount points: the live shell, and -- only while the reveal runs -- the
     // outgoing-theme backdrop beneath it. Sibling call sites, not the two arms of an if/else, so a
     // theme change no longer tears the live shell down and rebuilds it from scratch.
-    val shellContent: @Composable (LazyListState) -> Unit = { listState ->
+    val shellContent: @Composable (LazyListState, LazyListState) -> Unit = { listState, profileScroll ->
         AppScaffoldContent(
             currentDestination = currentDestination,
-            onNavigate = { currentDestination = it },
-            onOpenSettings = {
-                previousDestination = currentDestination
-                currentDestination = NavigationDestination.Settings
+            onNavigate = { navigation = navigation.navigate(it) },
+            onOpenSettings = { navigation = navigation.openSettings() },
+            onOpenProfile = {
+                profileViewModel?.refreshIdentity()
+                navigation = navigation.openProfile()
             },
-            onBack = { currentDestination = previousDestination },
+            onBack = { navigation = navigation.back() },
+            profileState = profileState,
+            profileViewModel = profileViewModel,
+            profileListState = profileScroll,
+            onChooseProfilePicture = {
+                picturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
             themeMode = themeMode,
             onToggleTheme = onToggleTheme,
             playerState = presentedPlayerState,
@@ -731,6 +824,11 @@ fun SonaraAppRoot(
                 videoPlaybackViewModel.seed(track) { activateVideoTrack(it) }
                 isExpandedPlayerOpen = true
             },
+            onOpenVideoWithContext = { track, fallbackTracks ->
+                playerViewModel.pause()
+                videoPlaybackViewModel.seed(track, searchFallback = fallbackTracks) { activateVideoTrack(it) }
+                isExpandedPlayerOpen = true
+            },
             onOpenExpandedPlayer = { isExpandedPlayerOpen = true },
                  onOpenAudioOutputSelector = {
                 playerViewModel.refreshAudioOutputs()
@@ -743,7 +841,10 @@ fun SonaraAppRoot(
     // Playlists all read LocalReduceMotion). Provided once here so both the live shell and the
     // theme-reveal backdrop inherit the same value. System animator-duration-scale == 0 is honoured
     // automatically by Compose's clock and needs no entry here (see SonaraMotion).
-    CompositionLocalProvider(LocalReduceMotion provides reduceMotionPreference) {
+    CompositionLocalProvider(
+        LocalReduceMotion provides reduceMotionPreference,
+        LocalSonaraHaptics provides sonaraHaptics
+    ) {
     Box(modifier = modifier.fillMaxSize()) {
         // BACKDROP: the outgoing theme, held still beneath the growing circle. Mounted for the
         // duration of the reveal only, and only ever as a sibling of the live shell.
@@ -753,7 +854,11 @@ fun SonaraAppRoot(
                 initialFirstVisibleItemScrollOffset = backdropScroll.second
             )
             SonaraTheme(darkTheme = previousIsDark, palette = selectedPalette) {
-                shellContent(backdropListState)
+                val backdropProfileListState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = backdropProfileScroll.first,
+                    initialFirstVisibleItemScrollOffset = backdropProfileScroll.second
+                )
+                shellContent(backdropListState, backdropProfileListState)
             }
         }
 
@@ -813,15 +918,18 @@ fun SonaraAppRoot(
                         }
                     }
             ) {
-                shellContent(homeListState)
+                shellContent(homeListState, profileListState)
             }
         }
 
         // Modal Expanded Player Screen (Immersive Now Playing)
         SonaraTheme(darkTheme = displayedIsDark, palette = selectedPalette) {
+            val audioFormat by playerViewModel.expandedAudioFormat.collectAsState()
+            val expandedAudioFormat = if (activeVideoTrack == null) audioFormat else null
             ExpandedPlayerScreen(
                 isExpanded = isExpandedPlayerOpen,
                 playerState = presentedPlayerState,
+                audioFormat = expandedAudioFormat,
                 lyricsState = lyricsState,
                 onCollapse = { isExpandedPlayerOpen = false },
                 onPlay = onPresentedPlay,
@@ -844,7 +952,9 @@ fun SonaraAppRoot(
                             album = presentedPlayerState.albumTitle,
                             artworkUrl = presentedPlayerState.artworkUrl
                         )
-                        libraryViewModel.toggleLike(currentTrack, presentedPlayerState.isFavorite)
+                        libraryViewModel.toggleLike(currentTrack, presentedPlayerState.isFavorite) { isNowLiked ->
+                            if (isNowLiked) sonaraHaptics.performConfirm() else sonaraHaptics.performTick()
+                        }
                     }
                 },
                 onAddPlaylist = {
@@ -935,11 +1045,10 @@ fun SonaraAppRoot(
                 )
             }
 
-
             // Centralized VideoDownloadBottomSheet
             if (isVideoDownloadSheetOpen && activeVideoTrack != null) {
                 com.example.sonara.feature.video.download.VideoDownloadBottomSheet(
-                    track = activeVideoTrack!!,
+                    track = activeVideoTrack,
                     availableOptions = availableDownloadOptions,
                     selectedOption = selectedDownloadOption,
                     preselectionResult = downloadPreselectionResult,
@@ -957,7 +1066,7 @@ fun SonaraAppRoot(
                 playlists = playlistState.playlists,
                 selectedPlaylistId = playlistState.selectedPlaylistIdForAdd,
                 onSelectPlaylist = { playlistViewModel.selectPlaylistForAdd(it) },
-                onConfirmAdd = { playlistViewModel.addPendingTrackToSelectedPlaylist() },
+                onConfirmAdd = { playlistViewModel.addPendingTrackToSelectedPlaylist { sonaraHaptics.performConfirm() } },
                 onCreateNewPlaylist = { playlistViewModel.openCreateDialog() },
                 onDismiss = { playlistViewModel.dismissAddToPlaylist() }
             )
@@ -966,7 +1075,11 @@ fun SonaraAppRoot(
             CreatePlaylistDialog(
                 isOpen = playlistState.isCreateDialogOpen,
                 onDismiss = { playlistViewModel.dismissCreateDialog() },
-                onConfirm = { name -> playlistViewModel.createPlaylist(name, andAddPendingTrack = playlistState.pendingAddTrack != null) }
+                onConfirm = { name ->
+                    playlistViewModel.createPlaylist(name, andAddPendingTrack = playlistState.pendingAddTrack != null) {
+                        sonaraHaptics.performConfirm()
+                    }
+                }
             )
 
             // Centralized RenamePlaylistDialog
@@ -980,14 +1093,18 @@ fun SonaraAppRoot(
             DeletePlaylistConfirmationDialog(
                 playlist = playlistState.playlistToDelete,
                 onDismiss = { playlistViewModel.dismissDeleteDialog() },
-                onConfirm = { playlistState.playlistToDelete?.let { playlistViewModel.confirmDeletePlaylist(it.id) } }
+                onConfirm = {
+                    playlistState.playlistToDelete?.let {
+                        playlistViewModel.confirmDeletePlaylist(it.id) { sonaraHaptics.performConfirm() }
+                    }
+                }
             )
 
             // Centralized RemoveSongConfirmationDialog
             RemoveSongConfirmationDialog(
                 track = playlistState.trackToRemove?.second,
                 onDismiss = { playlistViewModel.dismissRemoveTrackDialog() },
-                onConfirm = { playlistViewModel.confirmRemoveTrack() }
+                onConfirm = { playlistViewModel.confirmRemoveTrack { sonaraHaptics.performTick() } }
             )
 
             // Centralized AudioOutputSelectorDialog (Connected to... output switcher)
@@ -1003,11 +1120,22 @@ fun SonaraAppRoot(
     } // CompositionLocalProvider(LocalReduceMotion)
 }
 
+private data class TrackMenuSelection(
+    val track: Track,
+    val origin: PlaybackOrigin,
+    val contextQueue: List<Track>
+)
+
 @Composable
 private fun AppScaffoldContent(
     currentDestination: NavigationDestination,
     onNavigate: (NavigationDestination) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
+    profileState: ProfileUiState,
+    profileViewModel: ProfileViewModel?,
+    profileListState: LazyListState,
+    onChooseProfilePicture: () -> Unit,
     onBack: () -> Unit,
     themeMode: ThemeMode,
     onToggleTheme: () -> Unit,
@@ -1038,14 +1166,38 @@ private fun AppScaffoldContent(
     onPreviousCurrent: () -> Unit,
     onSeekCurrent: (Float) -> Unit,
     onOpenVideo: (Track) -> Unit,
+    onOpenVideoWithContext: (Track, List<Track>) -> Unit = { track, _ -> onOpenVideo(track) },
     onOpenExpandedPlayer: () -> Unit,
     onOpenAudioOutputSelector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = SonaraTheme.colors
     val context = LocalContext.current
+    val sonaraHaptics = LocalSonaraHaptics.current
     val importFallbackState = remember { kotlinx.coroutines.flow.MutableStateFlow(ImportUiState()) }
     val importState by (importViewModel?.uiState ?: importFallbackState).collectAsState()
+    var trackMenuSelection by remember { mutableStateOf<TrackMenuSelection?>(null) }
+    val openTrackMenu: (Track, PlaybackOrigin, List<Track>) -> Unit = { track, origin, queue ->
+        // Keep the initiating list and provenance, even if a refresh arrives while the sheet is open.
+        // Ordering and duplicate handling remain the responsibility of the existing queue engine.
+        trackMenuSelection = TrackMenuSelection(track, origin, queue.toList())
+    }
+
+    trackMenuSelection?.let { selection ->
+        TrackContextMenuSheet(
+            track = selection.track,
+            onPlayNext = {
+                playerViewModel.playNext(selection.track, origin = selection.origin)
+                Toast.makeText(context, R.string.toast_added_to_play_next, Toast.LENGTH_SHORT).show()
+            },
+            onPlayNow = {
+                onPlayTrackWithContext(selection.track, selection.origin, selection.contextQueue)
+            },
+            onAddToPlaylist = { playlistViewModel.openAddToPlaylist(selection.track) },
+            onCreatePlaylistWithSong = { playlistViewModel.openCreatePlaylistWithTrack(selection.track) },
+            onDismiss = { trackMenuSelection = null }
+        )
+    }
     // Single centralized reduced-motion gate (see SonaraMotion / LocalReduceMotion). Read here in
     // composition and captured by the transitionSpec lambdas below, which are not @Composable and
     // so cannot read the CompositionLocal themselves.
@@ -1071,6 +1223,9 @@ private fun AppScaffoldContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxSize()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.End)
+                    )
                     .background(colors.background),
                 containerColor = colors.background,
                 contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
@@ -1079,37 +1234,36 @@ private fun AppScaffoldContent(
                     // Detail and catalog sub-screens (ArtistDetail, PlaylistDetail,
                     // CuratedPlaylistsCatalog, FeaturedArtistsCatalog) own their own contextual
                     // header row and receive an empty top bar here.
+                    val mainHeader = (currentDestination == NavigationDestination.Home && homeViewMode is HomeViewMode.Feed) ||
+                        currentDestination == NavigationDestination.Search ||
+                        currentDestination == NavigationDestination.Library ||
+                        (currentDestination == NavigationDestination.Playlists && playlistState.selectedPlaylist == null)
                     when {
-                        currentDestination == NavigationDestination.Settings -> {
-                            // Settings surface: Back arrow + "Settings" + ThemeToggle
-                            SonaraTopBar(
-                                currentTitle = "",
-                                onToggleTheme = onToggleTheme,
-                                isSettings = true,
-                                onOpenSettings = onOpenSettings,
-                                onBack = onBack
-                            )
-                        }
-                        currentDestination == NavigationDestination.Home &&
-                                homeViewMode is HomeViewMode.Feed -> {
-                            // Home Feed surface: Sonara wordmark + Settings + ThemeToggle
-                            SonaraTopBar(
-                                currentTitle = "",
-                                onToggleTheme = onToggleTheme,
-                                isSettings = false,
-                                onOpenSettings = onOpenSettings,
-                                onBack = onBack
-                            )
-                        }
-                        else -> {
-                            // All other destinations (Search, Library, Playlists peers; Home
-                            // sub-screens like ArtistDetail, PlaylistDetail, and catalog views):
-                            // no global bar. Each screen owns its contextual header.
-                        }
+                        currentDestination == NavigationDestination.Settings -> SonaraTopBar(
+                            currentTitle = "", onToggleTheme = onToggleTheme,
+                            isSettings = true, onBack = onBack
+                        )
+                        currentDestination == NavigationDestination.Profile -> SonaraTopBar(
+                            currentTitle = "", onToggleTheme = onToggleTheme,
+                            backTitle = stringResource(R.string.profile_title), onBack = onBack
+                        )
+                        mainHeader -> SonaraTopBar(
+                            currentTitle = "", onToggleTheme = onToggleTheme,
+                            onOpenSettings = onOpenSettings, onBack = onBack,
+                            profileIdentity = profileState.currentIdentity, onOpenProfile = onOpenProfile
+                        )
                     }
                 },
                 bottomBar = {
-                    Column {
+                    Column(
+                        modifier = if (isTablet) {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    ) {
                         MiniPlayer(
                             state = playerState,
                             onPlay = onPlayCurrent,
@@ -1139,8 +1293,11 @@ private fun AppScaffoldContent(
                 // content would bleed under the status bar. effectivePadding replaces the missing
                 // inset for those cases so every screen stays safely below the notch.
                 val hasGlobalTopBar = currentDestination == NavigationDestination.Settings ||
-                    (currentDestination == NavigationDestination.Home &&
-                        homeViewMode is HomeViewMode.Feed)
+                    currentDestination == NavigationDestination.Profile ||
+                    currentDestination == NavigationDestination.Search ||
+                    currentDestination == NavigationDestination.Library ||
+                    (currentDestination == NavigationDestination.Playlists && playlistState.selectedPlaylist == null) ||
+                    (currentDestination == NavigationDestination.Home && homeViewMode is HomeViewMode.Feed)
                 val statusBarTop = WindowInsets.statusBars
                     .asPaddingValues()
                     .calculateTopPadding()
@@ -1171,6 +1328,10 @@ private fun AppScaffoldContent(
                                 targetState == NavigationDestination.Settings ->
                                     SonaraMotion.depthForward(reduceMotion)
                                 initialState == NavigationDestination.Settings ->
+                                    SonaraMotion.depthBack(reduceMotion)
+                                targetState == NavigationDestination.Profile ->
+                                    SonaraMotion.depthForward(reduceMotion)
+                                initialState == NavigationDestination.Profile ->
                                     SonaraMotion.depthBack(reduceMotion)
                                 targetState == NavigationDestination.Playlists &&
                                     playlistState.selectedPlaylist != null &&
@@ -1224,16 +1385,22 @@ private fun AppScaffoldContent(
                                 onBackFromCatalog = { homeViewModel.viewAllPlaylists(false) },
                                 onBackFromArtistsCatalog = { homeViewModel.viewAllArtists(false) },
                                 onRefreshQuickPicks = { homeViewModel.refreshQuickPicks() },
+                                onTrackLongClick = openTrackMenu,
                                  onPlayTrack = onPlayTrack,
                                  onPlayTrackWithOrigin = onPlayTrackWithOrigin,
                                  onPlayTrackWithContext = onPlayTrackWithContext,
-                                onToggleLike = { track, liked -> libraryViewModel.toggleLike(track, liked) },
-                                isLiked = { id -> libraryState.likedSongs.any { it.id == id } }
+                                onToggleLike = { track, liked ->
+                                    libraryViewModel.toggleLike(track, liked) { isLiked ->
+                                        if (isLiked) sonaraHaptics.performConfirm() else sonaraHaptics.performTick()
+                                    }
+                                },
+                                isLiked = { id -> libraryState.likedSongs.any { it.id == id } },
+                                isDownloaded = { id -> libraryState.downloads.any { it.id == id } }
                             )
                         }
                         NavigationDestination.Search -> {
                             SearchScreen(
-                                modifier = Modifier.padding(effectivePadding),
+                                contentPadding = effectivePadding,
                                 state = searchState,
                                 query = searchQuery,
                                 onQueryChange = { searchViewModel.onQueryChange(it) },
@@ -1242,33 +1409,34 @@ private fun AppScaffoldContent(
                                 onSelectMode = { searchViewModel.selectMode(it) },
                                 onPlayTrack = onPlayTrack,
                                 onPlayVideo = onOpenVideo,
+                                onPlayVideoWithContext = onOpenVideoWithContext,
                                  onPlayTrackWithOrigin = onPlayTrackWithOrigin,
                                  onPlayTrackWithContext = onPlayTrackWithContext,
-                                onToggleLike = { track, liked -> libraryViewModel.toggleLike(track, liked) },
+                                onToggleLike = { track, liked ->
+                                    libraryViewModel.toggleLike(track, liked) { isLiked ->
+                                        if (isLiked) sonaraHaptics.performConfirm() else sonaraHaptics.performTick()
+                                    }
+                                },
                                 isLiked = { id -> libraryState.likedSongs.any { it.id == id } },
                                 onDeleteHistoryEntry = { searchViewModel.deleteHistoryEntry(it) },
                                 onClearHistory = { searchViewModel.clearSearchHistory() },
-                                onPlayNext = { track, origin ->
-                                    playerViewModel.playNext(track, origin = origin)
-                                    Toast.makeText(context, R.string.toast_added_to_play_next, Toast.LENGTH_SHORT).show()
-                                },
-                                onAddToPlaylist = { track ->
-                                    playlistViewModel.openAddToPlaylist(track)
-                                },
-                                onCreatePlaylistWithSong = { track ->
-                                    playlistViewModel.openCreatePlaylistWithTrack(track)
-                                }
+                                onTrackLongClick = openTrackMenu
                             )
                         }
                         NavigationDestination.Library -> {
                             LibraryScreen(
-                                modifier = Modifier.padding(effectivePadding),
+                                contentPadding = effectivePadding,
                                 state = libraryState,
                                 onSelectTab = { libraryViewModel.selectTab(it) },
+                                onTrackLongClick = openTrackMenu,
                                 onPlayTrack = onPlayTrack,
                                  onPlayTrackWithOrigin = onPlayTrackWithOrigin,
                                  onPlayTrackWithContext = onPlayTrackWithContext,
-                                onToggleLike = { track, liked -> libraryViewModel.toggleLike(track, liked) },
+                                onToggleLike = { track, liked ->
+                                    libraryViewModel.toggleLike(track, liked) { isLiked ->
+                                        if (isLiked) sonaraHaptics.performConfirm() else sonaraHaptics.performTick()
+                                    }
+                                },
                                 onRemoveDownload = { trackId -> libraryViewModel.removeDownload(trackId) }
                             )
                         }
@@ -1290,13 +1458,12 @@ private fun AppScaffoldContent(
                                     else SonaraMotion.depthBack(reduceMotion)
                                 },
                                 label = "PlaylistListDetailTransition",
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(effectivePadding)
+                                modifier = Modifier.fillMaxSize()
                             ) { selected ->
                                 if (importState.step !is ImportStep.Idle && importViewModel != null) {
                                     ImportScreen(
                                         viewModel = importViewModel,
+                                        modifier = Modifier.padding(effectivePadding),
                                         onNavigateToPlaylist = { playlistId ->
                                             playlistViewModel.selectPlaylistById(playlistId)
                                         },
@@ -1309,17 +1476,28 @@ private fun AppScaffoldContent(
                                         playlist = selected,
                                         isReorderMode = playlistState.isReorderMode,
                                         reorderedTracks = playlistState.reorderedTracks,
+                                        contentPadding = effectivePadding,
                                         onBack = { playlistViewModel.selectPlaylist(null) },
+                                        onTrackLongClick = { track, queue ->
+                                            openTrackMenu(track, PlaybackOrigin.PLAYLIST, queue)
+                                        },
                                          onPlayTrack = { track ->
                                               onPlayTrackWithOrigin(track, PlaybackOrigin.PLAYLIST)
                                           },
                                          onPlayTrackWithContext = { track, contextQueue ->
                                               onPlayTrackWithContext(track, PlaybackOrigin.PLAYLIST, contextQueue)
                                           },
-                                        onToggleLike = { track, liked -> libraryViewModel.toggleLike(track, liked) },
+                                        onToggleLike = { track, liked ->
+                                            libraryViewModel.toggleLike(track, liked) { isLiked ->
+                                                if (isLiked) sonaraHaptics.performConfirm() else sonaraHaptics.performTick()
+                                            }
+                                        },
                                         isLiked = { id -> libraryState.likedSongs.any { it.id == id } },
                                         onStartReorder = { playlistViewModel.startReorderMode() },
-                                        onMoveTrack = { from, to -> playlistViewModel.moveTrackInReorder(from, to) },
+                                        onMoveTrack = { from, to ->
+                                            sonaraHaptics.performTick()
+                                            playlistViewModel.moveTrackInReorder(from, to)
+                                        },
                                         onCommitReorder = { playlistViewModel.commitReorder() },
                                         onCancelReorder = { playlistViewModel.cancelReorder() },
                                         onRename = { playlistViewModel.requestRename(it) },
@@ -1334,6 +1512,7 @@ private fun AppScaffoldContent(
                                 } else {
                                     PlaylistsScreen(
                                         state = playlistState,
+                                        contentPadding = effectivePadding,
                                         onSelectPlaylist = { playlistViewModel.selectPlaylist(it) },
                                         onCreatePlaylist = { playlistViewModel.openCreateDialog() },
                                         onRenamePlaylist = { playlistViewModel.requestRename(it) },
@@ -1342,6 +1521,21 @@ private fun AppScaffoldContent(
                                     )
                                 }
                             }
+                        }
+                        NavigationDestination.Profile -> {
+                            ProfileScreen(
+                                state = profileState, contentPadding = effectivePadding, listState = profileListState,
+                                onSaveName = { profileViewModel?.saveName(it) },
+                                onChoosePicture = onChooseProfilePicture,
+                                onRemovePicture = { profileViewModel?.removePicture() },
+                                onRetry = { profileViewModel?.retry(it) },
+                                onDismissEditError = { profileViewModel?.dismissEditError() },
+                                onOpenSettings = onOpenSettings,
+                                onOpenLibrary = {
+                                    libraryViewModel.selectTab(it)
+                                    onNavigate(NavigationDestination.Library)
+                                }
+                            )
                         }
                         NavigationDestination.Settings -> {
                             SettingsScreen(
@@ -1357,6 +1551,7 @@ private fun AppScaffoldContent(
                                 onSetRestorePlaybackSession = { settingsViewModel.setRestorePlaybackSession(it) },
                                 onSetDefaultSearchMode = { settingsViewModel.setDefaultSearchMode(it) },
                                 onSetReduceMotion = { settingsViewModel.setReduceMotion(it) },
+                                onSetHapticFeedbackEnabled = { settingsViewModel.setHapticFeedbackEnabled(it) },
                                 onSetEqualizerEnabled = { settingsViewModel.setEqualizerEnabled(it) },
                                 onSetEqualizerBandGain = { index, gain -> settingsViewModel.setEqualizerBandGain(index, gain) },
                                 onResetEqualizerGains = { settingsViewModel.resetEqualizerGains() },

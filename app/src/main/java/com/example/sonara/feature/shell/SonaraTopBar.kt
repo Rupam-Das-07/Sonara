@@ -17,8 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
+import com.example.sonara.domain.model.ProfileIdentity
+import com.example.sonara.feature.profile.ProfileAvatar
 import com.example.sonara.R
-import com.example.sonara.core.ui.components.LucideIcons
 import com.example.sonara.core.ui.components.PhosphorIcons
 import com.example.sonara.core.ui.components.SonaraDivider
 import com.example.sonara.core.ui.components.SonaraIconButton
@@ -37,6 +40,9 @@ fun SonaraTopBar(
     isSettings: Boolean = false,
     onOpenSettings: () -> Unit = {},
     onBack: () -> Unit = {},
+    profileIdentity: ProfileIdentity? = null,
+    onOpenProfile: (() -> Unit)? = null,
+    backTitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = SonaraTheme.colors
@@ -61,32 +67,37 @@ fun SonaraTopBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isSettings) {
+                if (isSettings || backTitle != null) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                     ) {
                         SonaraIconButton(
                             onClick = onBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(com.example.sonara.R.string.profile_back),
                             variant = SonaraIconButtonVariant.Ghost
                         ) {
                             Icon(
                                 imageVector = PhosphorIcons.ArrowLeft,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(com.example.sonara.R.string.profile_back),
                                 tint = colors.primaryText,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                         Text(
-                            text = stringResource(R.string.nav_settings),
-                            style = typography.display,
+                            text = backTitle ?: stringResource(R.string.nav_settings),
+                            style = if (backTitle == null) typography.display else typography.screenTitle,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                             color = colors.primaryText
                         )
                     }
                 } else {
                     Text(
                         text = "Sonara",
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = typography.display,
                         color = colors.accent
                     )
@@ -96,7 +107,7 @@ fun SonaraTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                 ) {
-                    if (!isSettings) {
+                    if (!isSettings && backTitle == null) {
                         SonaraIconButton(
                             onClick = onOpenSettings,
                             contentDescription = stringResource(R.string.nav_settings),
@@ -111,12 +122,22 @@ fun SonaraTopBar(
                         }
                     }
 
+                    onOpenProfile?.let { openProfile ->
+                        SonaraIconButton(
+                            onClick = openProfile,
+                            contentDescription = stringResource(R.string.profile_open),
+                            variant = SonaraIconButtonVariant.Ghost,
+                            modifier = Modifier.testTag("toolbar-profile")
+                        ) { ProfileAvatar(profileIdentity, size = 32.dp) }
+                    }
+
                     // Theme Toggle Icon Button
                     val isDark = colors.isDark
-                    val themeIcon = if (isDark) LucideIcons.Sun else LucideIcons.Moon
+                    val themeIcon = if (isDark) PhosphorIcons.Sun else PhosphorIcons.Moon
                     val themeDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode"
 
                     SonaraIconButton(
+                        modifier = Modifier.testTag("toolbar-theme-toggle"),
                         onClick = onToggleTheme,
                         contentDescription = themeDescription,
                         variant = SonaraIconButtonVariant.Ghost

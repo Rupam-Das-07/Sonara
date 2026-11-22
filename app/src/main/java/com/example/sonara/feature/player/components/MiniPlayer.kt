@@ -6,7 +6,13 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ripple
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.sonara.core.ui.motion.LocalReduceMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -74,6 +80,7 @@ import com.example.sonara.core.ui.components.PlayPauseMorph
 import com.example.sonara.core.ui.components.SonaraIconButton
 import com.example.sonara.core.ui.components.SonaraIconButtonVariant
 import com.example.sonara.core.ui.components.SonaraLoadingIndicator
+import com.example.sonara.core.ui.haptics.LocalSonaraHaptics
 import com.example.sonara.core.ui.theme.SonaraTheme
 import com.example.sonara.feature.player.PlayerUiState
 
@@ -212,6 +219,7 @@ private fun MiniPlayerCard(
     val titleColor = colors.primaryText
     val subtitleColor = colors.secondaryText
     val transportIconColor = colors.primaryText.copy(alpha = 0.90f)
+    val haptics = LocalSonaraHaptics.current
 
     Box(
         modifier = Modifier
@@ -305,13 +313,26 @@ private fun MiniPlayerCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val reduceMotion = LocalReduceMotion.current
+                val bodyInteractionSource = remember { MutableInteractionSource() }
+                val isBodyPressed by bodyInteractionSource.collectIsPressedAsState()
+                val artPressScale by animateFloatAsState(
+                    targetValue = if (isBodyPressed && !reduceMotion) 0.94f else 1.0f,
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy
+                    ),
+                    label = "MiniPlayerArtPressScale"
+                )
+
                 // Clickable artwork + metadata area
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication        = null,
+                            interactionSource = bodyInteractionSource,
+                            indication        = ripple(bounded = true, radius = 260.dp),
                             onClick           = onClickBody
                         ),
                     verticalAlignment = Alignment.CenterVertically
@@ -320,6 +341,10 @@ private fun MiniPlayerCard(
                     Box(
                         modifier = Modifier
                             .size(artworkSize)
+                            .graphicsLayer {
+                                scaleX = artPressScale
+                                scaleY = artPressScale
+                            }
                             .shadow(
                                 elevation    = 6.dp,
                                 shape        = RoundedCornerShape(8.dp),
@@ -329,7 +354,7 @@ private fun MiniPlayerCard(
                             )
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.surfaceVariant)
-                            .border(0.75.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(8.dp)),
+                            .border(0.75.dp, colors.divider.copy(alpha = if (isDark) 0.6f else 0.4f), RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (!state.artworkUrl.isNullOrBlank()) {
@@ -378,19 +403,24 @@ private fun MiniPlayerCard(
                                 letterSpacing = (-0.2).sp
                             )
 
-                            // Artist • Album subtitle (12sp, muted bone / dark secondary)
-                            val subtitleText = buildString {
-                                append(artist)
-                                if (album.isNotBlank()) {
-                                    append(" • ")
-                                    append(album)
+                            // Artist • Album subtitle (12sp, muted bone / dark secondary) or actionable error
+                            val hasError = !state.errorMessage.isNullOrBlank()
+                            val subtitleText = if (hasError) {
+                                state.errorMessage!!
+                            } else {
+                                buildString {
+                                    append(artist)
+                                    if (album.isNotBlank()) {
+                                        append(" • ")
+                                        append(album)
+                                    }
                                 }
                             }
                             Text(
                                 text       = subtitleText,
                                 fontSize   = 12.sp,
-                                fontWeight = FontWeight.Normal,
-                                color      = subtitleColor,
+                                fontWeight = if (hasError) FontWeight.SemiBold else FontWeight.Normal,
+                                color      = if (hasError) colors.accent else subtitleColor,
                                 maxLines   = 1,
                                 overflow   = TextOverflow.Ellipsis
                             )
@@ -412,7 +442,7 @@ private fun MiniPlayerCard(
                 ) {
                     val isExternal = audioOutputState.activeDevice.type != com.example.sonara.domain.model.AudioDeviceType.PHONE_SPEAKER
                     androidx.compose.material3.Icon(
-                        imageVector = getDeviceIcon(audioOutputState.activeDevice.type),
+                        imageVector = getDeviceIcon(audioOutputState.activeDevice),
                         contentDescription = outputDesc,
                         tint = if (isExternal) colors.accent else transportIconColor.copy(alpha = 0.65f),
                         modifier = Modifier.size(17.dp)
@@ -435,7 +465,10 @@ private fun MiniPlayerCard(
                 ) {
                     // Left Secondary Flank: Shuffle Icon
                     SonaraIconButton(
-                        onClick            = onToggleShuffle,
+                        onClick            = {
+                            haptics.performToggle(!state.isShuffled)
+                            onToggleShuffle()
+                        },
                         contentDescription = if (state.isShuffled) "Disable shuffle" else "Enable shuffle",
                         variant            = SonaraIconButtonVariant.Ghost,
                         size               = 36.dp
@@ -455,15 +488,19 @@ private fun MiniPlayerCard(
                     ) {
                         // Previous Track Icon
                         SonaraIconButton(
-                            onClick            = onPrevious,
+                            onClick            = {
+                                haptics.performClick()
+                                onPrevious()
+                            },
                             contentDescription = "Previous track",
                             variant            = SonaraIconButtonVariant.Ghost,
                             size               = 34.dp
                         ) {
-                            Text(
-                                text     = "⏮",
-                                fontSize = 18.sp,
-                                color    = transportIconColor
+                            Icon(
+                                imageVector        = PhosphorIcons.SkipBack,
+                                contentDescription = "Previous track",
+                                tint               = transportIconColor,
+                                modifier           = Modifier.size(20.dp)
                             )
                         }
 
@@ -477,7 +514,10 @@ private fun MiniPlayerCard(
                             }
                         } else {
                             SonaraIconButton(
-                                onClick            = if (state.isPlaying) onPause else onPlay,
+                                onClick            = {
+                                    haptics.performConfirm()
+                                    if (state.isPlaying) onPause() else onPlay()
+                                },
                                 contentDescription = if (state.isPlaying) "Pause" else "Play",
                                 variant            = SonaraIconButtonVariant.Accent,
                                 size               = 42.dp
@@ -492,15 +532,19 @@ private fun MiniPlayerCard(
 
                         // Next Track Icon
                         SonaraIconButton(
-                            onClick            = onNext,
+                            onClick            = {
+                                haptics.performClick()
+                                onNext()
+                            },
                             contentDescription = "Next track",
                             variant            = SonaraIconButtonVariant.Ghost,
                             size               = 34.dp
                         ) {
-                            Text(
-                                text     = "⏭",
-                                fontSize = 18.sp,
-                                color    = transportIconColor
+                            Icon(
+                                imageVector        = PhosphorIcons.SkipForward,
+                                contentDescription = "Next track",
+                                tint               = transportIconColor,
+                                modifier           = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -508,7 +552,10 @@ private fun MiniPlayerCard(
                     // Right Secondary Flank: Repeat Icon
                     val repeatIcon = if (state.repeatMode == 2) PhosphorIcons.RepeatOnce else PhosphorIcons.Repeat
                     SonaraIconButton(
-                        onClick = onToggleRepeat,
+                        onClick = {
+                            haptics.performToggle()
+                            onToggleRepeat()
+                        },
                         contentDescription = when (state.repeatMode) {
                             1 -> "Repeat all"
                             2 -> "Repeat one"

@@ -47,6 +47,22 @@
     <string name="palette_dynamic_wallpaper_desc">আপনার ডিভাইসের ওয়ালপেপার থেকে প্রাপ্ত মেটেরিয়াল ইউ রঙ।</string>
     <string name="palette_dynamic_wallpaper_unsupported">অ্যান্ড্রয়েড ১২+ প্রয়োজন (সোনারা ক্লাসিক ডিফল্ট)</string>
     <string name="palette_dynamic_wallpaper_monet_active">মোনেট সক্রিয়</string>
+    <string name="palette_peach_sunset">পীচ সানসেট</string>
+    <string name="palette_peach_sunset_desc">উষ্ণ পীচ, প্রবাল ও ক্রিম</string>
+    <string name="palette_burgundy">বার্গান্ডি</string>
+    <string name="palette_burgundy_desc">রাজকীয় মদ ও সোনালী আভা</string>
+    <string name="palette_arctic_teal">আর্কটিক টিল</string>
+    <string name="palette_arctic_teal_desc">হিমবাহ টিল ও পুদিনা সবুজ</string>
+    <string name="palette_mocha">মোকা</string>
+    <string name="palette_mocha_desc">কফি, বালি ও ক্যারামেল লাতে</string>
+    <string name="palette_golden_hour">গোল্ডেন আওয়ার</string>
+    <string name="palette_golden_hour_desc">সূর্যাস্তের সোনালী ও মধুর আভা</string>
+    <string name="palette_cherry_cola">চেরি কোলা</string>
+    <string name="palette_cherry_cola_desc">চেরি লাল ও ডার্ক কোলা</string>
+    <string name="palette_citrus_grove">সাইট্রাস গ্রোভ</string>
+    <string name="palette_citrus_grove_desc">লেবু ও জলপাই সবুজ</string>
+    <string name="palette_aurora_borealis">অরোরা বোরিয়ালিস</string>
+    <string name="palette_aurora_borealis_desc">মেরু পান্না, টিল ও বেগুনি দ্যুতি</string>
     <string name="language_system_default">সিস্টেম ডিফল্ট</string>
 
     <string name="setting_app_language">অ্যাপের ভাষা</string>
@@ -54,6 +70,9 @@
 
     <string name="setting_reduce_motion">থিম অ্যানিমেশন কমান</string>
     <string name="setting_reduce_motion_desc">অ্যানিমেটেড থিম রূপান্তর হ্রাস করুন</string>
+
+    <string name="setting_haptic_feedback">হ্যাপটিক প্রতিক্রিয়া</string>
+    <string name="setting_haptic_feedback_desc">প্লেব্যাক নিয়ন্ত্রণ এবং মূল ইন্টারঅ্যাকশনে কম্পন</string>
 
     <string name="setting_streaming_quality">স্ট্রিমিং কোয়ালিটি</string>
 
@@ -155,7 +174,7 @@
     <string name="search_no_songs_title">কোনো গান পাওয়া যায়নি</string>
     <string name="search_no_songs_message">\"%1$s\" এর জন্য কোনো অফিসিয়াল গান মেলেনি। ভিডিও ট্যাব দেখুন বা অন্য নাম লিখুন।</string>
     <string name="search_no_videos_title">কোনো ভিডিও পাওয়া যায়নি</string>
-    <string name="search_no_videos_message">\"%1$s\" এর জন্য কোনো YouTube ভিডিও মেলেনি। গান ট্যাব দেখুন বা অন্য নাম লিখুন।</string>
+    <string name="search_no_videos_message">\"%1$s\" এর জন্য কোনো ভিডিও মেলেনি। গান ট্যাব দেখুন বা অন্য নাম লিখুন।</string>
 
     <!-- Home Screen -->
     <string name="home_quick_picks">কুইক পিকস</string>
@@ -229,7 +248,7 @@
     <!-- Spotify Playlist Import -->
     <string name="import_title">প্লেলিস্ট ইমপোর্ট</string>
     <string name="import_button">ইমপোর্ট</string>
-    <string name="import_select_file">স্পটিফাই এক্সপোর্ট ফাইল বেছে নিন</string>
+    <string name="import_select_file">প্লেলিস্ট এক্সপোর্ট ফাইল বেছে নিন</string>
     <string name="import_select_file_desc">সোনারায় আপনার প্লেলিস্ট ইমপোর্ট করতে একটি Exportify CSV ফাইল নির্বাচন করুন।</string>
     <string name="import_parsing">ফাইল পড়া হচ্ছে…</string>
     <string name="import_matching">গান মেলানো হচ্ছে (%1$d/%2$d)…</string>
@@ -246,7 +265,7 @@
     <string name="import_duplicates_merged">%1$dটি ডুপ্লিকেট গান একত্রিত করা হয়েছে</string>
     <string name="import_persisting">প্লেলিস্ট তৈরি করা হচ্ছে…</string>
     <string name="import_playlist_name_label">প্লেলিস্টের নাম</string>
-    <string name="import_reason_no_candidates">YouTube Music-এ কোনো মিল পাওয়া যায়নি</string>
+    <string name="import_reason_no_candidates">কোনো মিল পাওয়া যায়নি</string>
     <string name="import_reason_below_threshold">কম সামঞ্জস্যপূর্ণ মিল</string>
     <string name="import_reason_local_file">স্থানীয় ফাইল (অনলাইনে অনুপলব্ধ)</string>
     <string name="import_reason_episode">পডকাস্ট পর্ব</string>
@@ -265,7 +284,6 @@
     <string name="action_downloaded">ডাউনলোড সম্পন্ন</string>
     <string name="action_downloading">ডাউনলোড হচ্ছে…</string>
     <!-- SoundCloud Integration -->
-    <string name="source_soundcloud">সাউন্ডক্লাউড</string>
-    <string name="source_youtube_music">ইউটিউব মিউজিক</string>
-    <string name="download_unsupported_soundcloud">সাউন্ডক্লাউড ট্র্যাকের জন্য অফলাইন ডাউনলোড সমর্থিত নয়</string>
+    <string name="download_unsupported_soundcloud">এই ট্র্যাকের জন্য অফলাইন ডাউনলোড সমর্থিত নয়</string>
+    <string name="playback_quality_unavailable">অডিওর মান উপলব্ধ নেই</string>
 </resources>

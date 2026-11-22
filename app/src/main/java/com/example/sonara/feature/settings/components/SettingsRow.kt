@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.sonara.core.ui.components.PhosphorIcons
+import com.example.sonara.core.ui.haptics.LocalSonaraHaptics
 import com.example.sonara.core.ui.theme.SonaraTheme
 
 @Composable
@@ -33,6 +34,12 @@ fun SettingsToggleRow(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
+    val haptics = LocalSonaraHaptics.current
+
+    val handleToggle: (Boolean) -> Unit = { newChecked ->
+        haptics.performToggle(newChecked)
+        onCheckedChange(newChecked)
+    }
 
     Row(
         modifier = modifier
@@ -40,7 +47,7 @@ fun SettingsToggleRow(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
-                onClick = { onCheckedChange(!checked) }
+                onClick = { handleToggle(!checked) }
             )
             .padding(vertical = dimensions.spaceSm),
         verticalAlignment = Alignment.CenterVertically,
@@ -63,7 +70,7 @@ fun SettingsToggleRow(
 
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = handleToggle,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = colors.background,
                 checkedTrackColor = colors.accent,

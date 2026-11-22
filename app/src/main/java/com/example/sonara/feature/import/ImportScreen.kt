@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -248,7 +244,7 @@ fun ImportScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = PhosphorIcons.CheckCircle,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(56.dp)
@@ -350,7 +346,7 @@ private fun ReviewContent(
         ) {
             IconButton(onClick = onCancel) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = PhosphorIcons.ArrowLeft,
                     contentDescription = stringResource(R.string.import_cancel),
                     tint = colors.primaryText
                 )
@@ -647,14 +643,14 @@ private fun ErrorView(
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Warning,
+            imageVector = PhosphorIcons.WarningCircle,
             contentDescription = null,
             tint = colors.error,
             modifier = Modifier.size(56.dp)
         )
         Spacer(modifier = Modifier.height(dimensions.spaceMd))
         Text(
-            text = error,
+            text = com.example.sonara.core.ui.components.providerNeutralError(error),
             style = typography.body,
             color = colors.primaryText,
             modifier = Modifier.padding(horizontal = dimensions.spaceMd)

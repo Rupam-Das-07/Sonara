@@ -1,8 +1,15 @@
 package com.example.sonara.feature.search
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import com.example.sonara.core.ui.motion.LocalReduceMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -37,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +64,6 @@ import com.example.sonara.core.ui.components.SonaraDivider
 import com.example.sonara.core.ui.components.SonaraEmptyState
 import com.example.sonara.core.ui.components.SonaraErrorBanner
 import com.example.sonara.core.ui.components.SonaraLoadingIndicator
-import com.example.sonara.core.ui.components.TrackContextMenuSheet
 import com.example.sonara.core.ui.theme.SonaraTheme
 import com.example.sonara.domain.model.PlaybackOrigin
 import com.example.sonara.domain.model.SearchMode
@@ -82,6 +91,7 @@ fun SearchScreen(
     onSelectMode: (SearchMode) -> Unit,
     onPlayTrack: (Track) -> Unit,
     onPlayVideo: (Track) -> Unit = onPlayTrack,
+    onPlayVideoWithContext: (Track, List<Track>) -> Unit = { track, _ -> onPlayVideo(track) },
     /**
      * Phase 2B: play intent carrying this screen's provenance. The origin is derived from
      * the active search MODE, not from the screen's identity — the Songs and Videos tabs
@@ -96,25 +106,33 @@ fun SearchScreen(
     isLiked: (String) -> Boolean,
     onDeleteHistoryEntry: (Long) -> Unit,
     onClearHistory: () -> Unit,
-    onPlayNext: (Track, PlaybackOrigin) -> Unit = { _, _ -> },
-    onAddToPlaylist: ((Track) -> Unit)? = null,
-    onCreatePlaylistWithSong: ((Track) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    contentPadding: PaddingValues = PaddingValues(),
+    modifier: Modifier = Modifier,
+    onTrackLongClick: (Track, PlaybackOrigin, List<Track>) -> Unit = { _, _, _ -> }
 ) {
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
     val focusManager = LocalFocusManager.current
+    val reduceMotion = LocalReduceMotion.current
 
-    var isClearHistoryDialogOpen by remember { mutableStateOf(false) }
-    var contextMenuTrack by remember { mutableStateOf<Track?>(null) }
+    var isClearHistoryDialogOpen by rememberSaveable { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = dimensions.spaceLg),
-        verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    start = dimensions.spaceLg,
+                    end = dimensions.spaceLg
+                ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
+        ) {
         Spacer(modifier = Modifier.height(dimensions.spaceSm))
 
         // Search Input Bar
@@ -137,7 +155,13 @@ fun SearchScreen(
                 )
             },
             trailingIcon = {
-                if (query.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = fadeIn(animationSpec = tween(if (reduceMotion) 0 else 150)) +
+                            scaleIn(animationSpec = tween(if (reduceMotion) 0 else 150), initialScale = 0.8f),
+                    exit = fadeOut(animationSpec = tween(if (reduceMotion) 0 else 100)) +
+                           scaleOut(animationSpec = tween(if (reduceMotion) 0 else 100), targetScale = 0.8f)
+                ) {
                     IconButton(
                         onClick = {
                             onQueryChange("")
@@ -204,7 +228,10 @@ fun SearchScreen(
 
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(dimensions.spaceXs),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                        )
                     ) {
                         items(state.searchHistory, key = { it.id }) { historyEntry ->
                             SearchHistoryItemRow(
@@ -220,9 +247,6 @@ fun SearchScreen(
                             )
                             SonaraDivider()
                         }
-                        item {
-                            Spacer(modifier = Modifier.height(80.dp))
-                        }
                     }
                 }
             } else {
@@ -236,7 +260,10 @@ fun SearchScreen(
             if (state.relatedSuggestions.isNotEmpty()) {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(dimensions.spaceXs),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                    )
                 ) {
                     item {
                         Text(
@@ -256,9 +283,6 @@ fun SearchScreen(
                         if (index < state.relatedSuggestions.lastIndex) {
                             SonaraDivider()
                         }
-                    }
-                    item {
-                        Spacer(modifier = Modifier.height(80.dp))
                     }
                 }
             } else if (state.isSuggestionsLoading) {
@@ -281,81 +305,91 @@ fun SearchScreen(
                     .align(Alignment.Start)
             )
 
-            when (val modeState = state.currentModeState) {
-                is ModeSearchState.Initial -> {
-                    SonaraEmptyState(
-                        title = stringResource(R.string.search_discover_title),
-                        message = stringResource(R.string.search_discover_message)
-                    )
-                }
-                is ModeSearchState.Loading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = dimensions.spaceXl),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        SonaraLoadingIndicator()
-                    }
-                }
-                is ModeSearchState.Error -> {
-                    SonaraErrorBanner(
-                        message = modeState.message,
-                        onRetry = {
-                            onQuerySubmit(query)
-                        }
-                    )
-                }
-                is ModeSearchState.Empty -> {
-                    val emptyTitle = if (state.activeMode == SearchMode.SONGS) {
-                        stringResource(R.string.search_no_songs_title)
-                    } else {
-                        stringResource(R.string.search_no_videos_title)
-                    }
-                    val emptyMessage = if (state.activeMode == SearchMode.SONGS) {
-                        stringResource(R.string.search_no_songs_message, modeState.query)
-                    } else {
-                        stringResource(R.string.search_no_videos_message, modeState.query)
-                    }
-                    SonaraCard {
+            Crossfade(
+                targetState = state.activeMode to state.currentModeState,
+                animationSpec = tween(durationMillis = if (reduceMotion) 0 else 180, easing = FastOutSlowInEasing),
+                label = "SearchModeResultsCrossfade"
+            ) { (_, modeState) ->
+                when (modeState) {
+                    is ModeSearchState.Initial -> {
                         SonaraEmptyState(
-                            title = emptyTitle,
-                            message = emptyMessage
+                            title = stringResource(R.string.search_discover_title),
+                            message = stringResource(R.string.search_discover_message)
                         )
                     }
-                }
-                is ModeSearchState.Success -> {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(modeState.tracks, key = { it.id }) { track ->
-                            TrackRowItem(
-                                track = track,
-                                isLiked = isLiked(track.id),
-                                onPlay = {
-                                    if (state.activeMode == SearchMode.VIDEOS) {
-                                        onPlayVideo(track)
-                                    } else {
-                                         onPlayTrackWithContext(track, PlaybackOrigin.SEARCH_SONGS, modeState.tracks)
-                                    }
-                                },
-                                onToggleLike = { liked -> onToggleLike(track, liked) },
-                                onLongClick = if (state.activeMode == SearchMode.SONGS) {
-                                    { contextMenuTrack = track }
-                                } else {
-                                    null
-                                },
-                                isVideo = state.activeMode == SearchMode.VIDEOS
+                    is ModeSearchState.Loading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = dimensions.spaceXl),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            SonaraLoadingIndicator()
+                        }
+                    }
+                    is ModeSearchState.Error -> {
+                        SonaraErrorBanner(
+                            message = modeState.message,
+                            onRetry = {
+                                onQuerySubmit(query)
+                            }
+                        )
+                    }
+                    is ModeSearchState.Empty -> {
+                        val emptyTitle = if (state.activeMode == SearchMode.SONGS) {
+                            stringResource(R.string.search_no_songs_title)
+                        } else {
+                            stringResource(R.string.search_no_videos_title)
+                        }
+                        val emptyMessage = if (state.activeMode == SearchMode.SONGS) {
+                            stringResource(R.string.search_no_songs_message, modeState.query)
+                        } else {
+                            stringResource(R.string.search_no_videos_message, modeState.query)
+                        }
+                        SonaraCard {
+                            SonaraEmptyState(
+                                title = emptyTitle,
+                                message = emptyMessage
                             )
                         }
-                        item {
-                            Spacer(modifier = Modifier.height(80.dp))
+                    }
+                    is ModeSearchState.Success -> {
+                        // Playback identity is also row identity; keep the first result and its metadata.
+                        val tracks = remember(modeState.tracks) { modeState.tracks.distinctBy { it.id } }
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                            )
+                        ) {
+                            items(tracks, key = { it.id }) { track ->
+                                TrackRowItem(
+                                    track = track,
+                                    isLiked = isLiked(track.id),
+                                    onPlay = {
+                                        if (state.activeMode == SearchMode.VIDEOS) {
+                                            onPlayVideoWithContext(track, tracks)
+                                        } else {
+                                             onPlayTrackWithContext(track, PlaybackOrigin.SEARCH_SONGS, tracks)
+                                        }
+                                    },
+                                    onToggleLike = { liked -> onToggleLike(track, liked) },
+                                    onLongClick = if (state.activeMode == SearchMode.SONGS) {
+                                        { onTrackLongClick(track, PlaybackOrigin.SEARCH_SONGS, tracks) }
+                                    } else {
+                                        null
+                                    },
+                                    isVideo = state.activeMode == SearchMode.VIDEOS,
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
     }
 
     if (isClearHistoryDialogOpen) {
@@ -370,34 +404,6 @@ fun SearchScreen(
         )
     }
 
-    contextMenuTrack?.takeIf { state.activeMode == SearchMode.SONGS }?.let { track ->
-        TrackContextMenuSheet(
-            track = track,
-            onPlayNext = {
-                onPlayNext(track, searchPlaybackOrigin(state.activeMode))
-                contextMenuTrack = null
-            },
-            onPlayNow = {
-                 onPlayTrackWithContext(track, searchPlaybackOrigin(state.activeMode), (state.currentModeState as? ModeSearchState.Success)?.tracks.orEmpty())
-                contextMenuTrack = null
-            },
-            onAddToPlaylist = onAddToPlaylist?.let { callback ->
-                {
-                    callback(track)
-                    contextMenuTrack = null
-                }
-            },
-            onCreatePlaylistWithSong = onCreatePlaylistWithSong?.let { callback ->
-                {
-                    callback(track)
-                    contextMenuTrack = null
-                }
-            },
-            onDismiss = {
-                contextMenuTrack = null
-            }
-        )
-    }
 }
 
 /**

@@ -44,6 +44,7 @@ class SettingsViewModelTest {
         override suspend fun setRestorePlaybackSession(enabled: Boolean) { prefsFlow.value = prefsFlow.value.copy(restorePlaybackSession = enabled) }
         override suspend fun setDefaultSearchMode(mode: SearchMode) { prefsFlow.value = prefsFlow.value.copy(defaultSearchMode = mode) }
         override suspend fun setReduceMotion(enabled: Boolean) { prefsFlow.value = prefsFlow.value.copy(reduceMotion = enabled) }
+        override suspend fun setHapticFeedbackEnabled(enabled: Boolean) { prefsFlow.value = prefsFlow.value.copy(hapticFeedbackEnabled = enabled) }
         override suspend fun setStreamingQuality(quality: com.example.sonara.domain.model.AudioQuality) { prefsFlow.value = prefsFlow.value.copy(streamingQuality = quality) }
         override suspend fun setDownloadQuality(quality: com.example.sonara.domain.model.AudioQuality) { prefsFlow.value = prefsFlow.value.copy(downloadQuality = quality) }
         override suspend fun setDownloadOverWifiOnly(wifiOnly: Boolean) { prefsFlow.value = prefsFlow.value.copy(downloadOverWifiOnly = wifiOnly) }
@@ -381,5 +382,16 @@ class SettingsViewModelTest {
             assertTrue("Palette $palette must have a valid display name string resource", nameRes != 0)
             assertTrue("Palette $palette must have a valid description string resource", descRes != 0)
         }
+    }
+
+    @Test
+    fun setHapticFeedbackEnabledUpdatesPreferences() = runTest(testDispatcher) {
+        viewModel.setHapticFeedbackEnabled(false)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.preferences.hapticFeedbackEnabled)
+
+        viewModel.setHapticFeedbackEnabled(true)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.preferences.hapticFeedbackEnabled)
     }
 }

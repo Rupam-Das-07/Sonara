@@ -112,6 +112,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setReduceMotion(enabled) }
     }
 
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHapticFeedbackEnabled(enabled) }
+    }
+
     fun setStreamingQuality(quality: AudioQuality) {
         viewModelScope.launch {
             settingsRepository.setStreamingQuality(quality)

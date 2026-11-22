@@ -4,10 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,12 +22,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -29,18 +39,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.sonara.core.ui.components.PhosphorIcons
 import com.example.sonara.core.ui.components.SonaraButton
@@ -48,6 +66,8 @@ import com.example.sonara.core.ui.components.SonaraButtonVariant
 import com.example.sonara.core.ui.components.SonaraIconButton
 import com.example.sonara.core.ui.components.SonaraIconButtonVariant
 import com.example.sonara.core.ui.components.TrackRow
+import com.example.sonara.core.ui.haptics.LocalSonaraHaptics
+import com.example.sonara.core.ui.motion.LocalReduceMotion
 import com.example.sonara.core.ui.theme.SonaraTheme
 import com.example.sonara.core.util.MediaTitleFormatter
 import com.example.sonara.domain.model.PlaylistDetail
@@ -86,10 +106,10 @@ fun UserPlaylistDetailScreen(
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
 
-    var pendingCoverUri by remember { mutableStateOf<String?>(null) }
-    var showPreviewDialog by remember { mutableStateOf(false) }
-    var showOptionsDialog by remember { mutableStateOf(false) }
-    var showRemoveConfirmDialog by remember { mutableStateOf(false) }
+    var pendingCoverUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPreviewDialog by rememberSaveable { mutableStateOf(false) }
+    var showOptionsDialog by rememberSaveable { mutableStateOf(false) }
+    var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -109,14 +129,17 @@ fun UserPlaylistDetailScreen(
         hasCustomCover = playlist.hasCustomCover
     )
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding(),
-            bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
-        ),
-        verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+            ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
+        ) {
         // Top Navigation Bar
         item(key = "user-playlist-header-nav") {
             Row(
@@ -240,136 +263,246 @@ fun UserPlaylistDetailScreen(
             }
         }
 
-        // Header Banner Artwork
-        item(key = "user-playlist-banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                    .background(colors.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!playlist.coverImage.isNullOrBlank()) {
-                    AsyncImage(
-                        model = playlist.coverImage,
-                        contentDescription = "${playlist.name} banner",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = PhosphorIcons.Playlist,
-                        contentDescription = null,
-                        tint = colors.secondaryText,
-                        modifier = Modifier.size(48.dp)
-                    )
-                }
-
-                Box(
+        if (isLandscape) {
+            // ── Landscape Compact User Playlist Hero Row ────────────────────────────────────
+            item(key = "user-playlist-landscape-hero") {
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.35f to Color.Transparent,
-                                    0.75f to colors.background.copy(alpha = 0.65f),
-                                    1.0f to colors.background
-                                )
-                            )
-                        )
-                )
-
-                if (!isReorderMode) {
+                        .fillMaxWidth()
+                        .padding(horizontal = dimensions.spaceLg, vertical = dimensions.spaceSm),
+                    horizontalArrangement = Arrangement.spacedBy(dimensions.spaceLg),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left: Compact Artwork Card (130dp square) with change cover overlay
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(dimensions.spaceMd)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .clickable(enabled = !isCoverUpdating) {
-                                if (playlist.hasCustomCover) {
-                                    showOptionsDialog = true
+                            .size(130.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!playlist.coverImage.isNullOrBlank()) {
+                            AsyncImage(
+                                model = playlist.coverImage,
+                                contentDescription = "${playlist.name} artwork",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = PhosphorIcons.Playlist,
+                                contentDescription = null,
+                                tint = colors.secondaryText,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+
+                        if (!isReorderMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .clickable(enabled = !isCoverUpdating) {
+                                        if (playlist.hasCustomCover) {
+                                            showOptionsDialog = true
+                                        } else {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                if (isCoverUpdating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
                                 } else {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    Icon(
+                                        imageVector = PhosphorIcons.Image,
+                                        contentDescription = "Change cover",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                        }
+                    }
+
+                    // Right: Title, Track count, and Play All action
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text(
+                            text = playlist.name,
+                            style = typography.display.copy(fontSize = 28.sp),
+                            color = colors.primaryText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Text(
+                            text = "${playlist.tracks.size} tracks",
+                            style = typography.caption,
+                            color = colors.secondaryText
+                        )
+
+                        if (playlist.tracks.isNotEmpty() && !isReorderMode) {
+                            Spacer(modifier = Modifier.height(dimensions.spaceXs))
+                            SonaraButton(
+                                text = "Play All",
+                                onClick = { onPlayTrackWithContext(tracksToDisplay.first(), tracksToDisplay) },
+                                variant = SonaraButtonVariant.Primary,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Play,
+                                        contentDescription = null,
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Header Banner Artwork (Portrait)
+            item(key = "user-playlist-banner") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                        .background(colors.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!playlist.coverImage.isNullOrBlank()) {
+                        AsyncImage(
+                            model = playlist.coverImage,
+                            contentDescription = "${playlist.name} banner",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = PhosphorIcons.Playlist,
+                            contentDescription = null,
+                            tint = colors.secondaryText,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.35f to Color.Transparent,
+                                        0.75f to colors.background.copy(alpha = 0.65f),
+                                        1.0f to colors.background
+                                    )
+                                )
+                            )
+                    )
+
+                    if (!isReorderMode) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(dimensions.spaceMd)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable(enabled = !isCoverUpdating) {
+                                    if (playlist.hasCustomCover) {
+                                        showOptionsDialog = true
+                                    } else {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            if (isCoverUpdating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Updating...",
-                                    style = typography.caption,
-                                    color = Color.White
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = PhosphorIcons.Image,
-                                    contentDescription = "Change cover",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (playlist.hasCustomCover) "Edit Cover" else "Add Cover",
-                                    style = typography.caption,
-                                    color = Color.White
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isCoverUpdating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Updating...",
+                                        style = typography.caption,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Image,
+                                        contentDescription = "Change cover",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (playlist.hasCustomCover) "Edit Cover" else "Add Cover",
+                                        style = typography.caption,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Metadata & Actions
-        item(key = "user-playlist-metadata") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dimensions.spaceLg),
-                verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
-            ) {
-                Text(
-                    text = playlist.name,
-                    style = typography.display,
-                    color = colors.primaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Text(
-                    text = "${playlist.tracks.size} tracks",
-                    style = typography.caption,
-                    color = colors.secondaryText
-                )
-
-                if (playlist.tracks.isNotEmpty() && !isReorderMode) {
-                    Spacer(modifier = Modifier.height(dimensions.spaceXs))
-                    SonaraButton(
-                        text = "Play All",
-                         onClick = { onPlayTrackWithContext(tracksToDisplay.first(), tracksToDisplay) },
-                        variant = SonaraButtonVariant.Primary,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = PhosphorIcons.Play,
-                                contentDescription = null,
-                                tint = colors.onAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+            // Metadata & Actions (Portrait)
+            item(key = "user-playlist-metadata") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = dimensions.spaceLg),
+                    verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
+                ) {
+                    Text(
+                        text = playlist.name,
+                        style = typography.display,
+                        color = colors.primaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+
+                    Text(
+                        text = "${playlist.tracks.size} tracks",
+                        style = typography.caption,
+                        color = colors.secondaryText
+                    )
+
+                    if (playlist.tracks.isNotEmpty() && !isReorderMode) {
+                        Spacer(modifier = Modifier.height(dimensions.spaceXs))
+                        SonaraButton(
+                            text = "Play All",
+                            onClick = { onPlayTrackWithContext(tracksToDisplay.first(), tracksToDisplay) },
+                            variant = SonaraButtonVariant.Primary,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = PhosphorIcons.Play,
+                                    contentDescription = null,
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -386,7 +519,11 @@ fun UserPlaylistDetailScreen(
             }
         } else {
             itemsIndexed(tracksToDisplay, key = { _, track -> track.id }) { index, track ->
-                Box(modifier = Modifier.padding(horizontal = dimensions.spaceLg)) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = dimensions.spaceLg)
+                        .animateItem()
+                ) {
                     if (isReorderMode) {
                         ReorderTrackRow(
                             track = track,
@@ -427,9 +564,14 @@ fun UserPlaylistDetailScreen(
     if (showOptionsDialog) {
         AlertDialog(
             onDismissRequest = { showOptionsDialog = false },
+            modifier = Modifier.widthIn(max = 480.dp),
+            containerColor = colors.surface,
             title = { Text("Playlist Cover") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "Choose a new cover image from your device gallery, or remove the custom cover to restore track artwork.",
                         style = typography.secondaryBody,
@@ -477,15 +619,19 @@ fun UserPlaylistDetailScreen(
                 showPreviewDialog = false
                 pendingCoverUri = null
             },
+            modifier = Modifier.widthIn(max = 480.dp),
+            containerColor = colors.surface,
             title = { Text("Preview Cover Image") },
             text = {
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 140.dp)
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.surfaceVariant),
@@ -536,6 +682,8 @@ fun UserPlaylistDetailScreen(
     if (showRemoveConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showRemoveConfirmDialog = false },
+            modifier = Modifier.widthIn(max = 480.dp),
+            containerColor = colors.surface,
             title = { Text("Remove Custom Cover") },
             text = {
                 Text(
@@ -564,6 +712,7 @@ fun UserPlaylistDetailScreen(
             }
         )
     }
+    }
 }
 
 @Composable
@@ -577,22 +726,97 @@ private fun ReorderTrackRow(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
+    val haptics = LocalSonaraHaptics.current
+    val reduceMotion = LocalReduceMotion.current
+    val density = LocalDensity.current
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragAccumulator by remember { mutableFloatStateOf(0f) }
+    val rowStepPx = with(density) { 56.dp.toPx() }
+
+    val currentOnMoveUp by rememberUpdatedState(onMoveUp)
+    val currentOnMoveDown by rememberUpdatedState(onMoveDown)
+    val currentIndex by rememberUpdatedState(index)
+    val currentTotalCount by rememberUpdatedState(totalCount)
+
+    val elevation by animateDpAsState(
+        targetValue = if (isDragging && !reduceMotion) 8.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "reorder_elevation"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isDragging && !reduceMotion) 1.02f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "reorder_scale"
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragging) 2f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                shadowElevation = elevation.toPx()
+                shape = RoundedCornerShape(8.dp)
+                clip = false
+            }
             .clip(RoundedCornerShape(8.dp))
-            .background(colors.surfaceVariant)
+            .background(if (isDragging) colors.surfaceVariant.copy(alpha = 0.95f) else colors.surfaceVariant)
             .padding(horizontal = dimensions.spaceMd, vertical = dimensions.spaceSm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
     ) {
-        Icon(
-            imageVector = PhosphorIcons.DotsSixVertical,
-            contentDescription = null,
-            tint = colors.secondaryText,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(dimensions.minTouchTarget)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            dragAccumulator = 0f
+                            haptics.performTick()
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            dragAccumulator = 0f
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            dragAccumulator = 0f
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragAccumulator += dragAmount
+                            if (dragAccumulator > rowStepPx) {
+                                if (currentIndex < currentTotalCount - 1) {
+                                    currentOnMoveDown()
+                                    haptics.performTick()
+                                    dragAccumulator -= rowStepPx
+                                } else {
+                                    dragAccumulator = rowStepPx
+                                }
+                            } else if (dragAccumulator < -rowStepPx) {
+                                if (currentIndex > 0) {
+                                    currentOnMoveUp()
+                                    haptics.performTick()
+                                    dragAccumulator += rowStepPx
+                                } else {
+                                    dragAccumulator = -rowStepPx
+                                }
+                            }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.DotsSixVertical,
+                contentDescription = "Drag to reorder",
+                tint = if (isDragging) colors.accent else colors.secondaryText,
+                modifier = Modifier.size(20.dp)
+            )
+        }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(

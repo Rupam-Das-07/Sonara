@@ -10,8 +10,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,21 +26,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.sonara.R
 import com.example.sonara.core.ui.components.PhosphorIcons
 import com.example.sonara.core.ui.components.SonaraButton
@@ -71,7 +74,9 @@ fun LibraryScreen(
     },
     onToggleLike: (Track, Boolean) -> Unit,
     onRemoveDownload: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    contentPadding: PaddingValues = PaddingValues(),
+    modifier: Modifier = Modifier,
+    onTrackLongClick: (Track, PlaybackOrigin, List<Track>) -> Unit = { _, _, _ -> }
 ) {
     val dimensions = SonaraTheme.dimensions
     val colors = SonaraTheme.colors
@@ -83,11 +88,20 @@ fun LibraryScreen(
     val downloadedListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = dimensions.spaceLg)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    start = dimensions.spaceLg,
+                    end = dimensions.spaceLg
+                )
+        ) {
         Spacer(modifier = Modifier.height(dimensions.spaceSm))
 
         // Tab Row: Liked Songs | Downloads | History
@@ -186,6 +200,9 @@ fun LibraryScreen(
                         LazyColumn(
                             state = likedSongsListState,
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                            ),
                             verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                         ) {
                             items(state.likedSongs, key = { it.id }) { track ->
@@ -193,6 +210,7 @@ fun LibraryScreen(
                                     track = track,
                                     isLiked = true,
                                      onPlay = { onPlayTrackWithContext(track, PlaybackOrigin.LIKED_SONGS, state.likedSongs) },
+                                    onLongClick = { onTrackLongClick(track, PlaybackOrigin.LIKED_SONGS, state.likedSongs) },
                                     onToggleLike = { onToggleLike(track, true) }
                                 )
                             }
@@ -209,6 +227,9 @@ fun LibraryScreen(
                         LazyColumn(
                             state = downloadedListState,
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                            ),
                             verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                         ) {
                             if (state.activeDownloads.isNotEmpty()) {
@@ -252,6 +273,7 @@ fun LibraryScreen(
                                     track = track,
                                     isLiked = state.likedSongs.any { it.id == track.id },
                                      onPlay = { onPlayTrackWithContext(track, PlaybackOrigin.OTHER, state.downloads) },
+                                    onLongClick = { onTrackLongClick(track, PlaybackOrigin.OTHER, state.downloads) },
                                     onToggleLike = { isLiked -> onToggleLike(track, isLiked) },
                                     trailingContent = if (onRemoveDownload != null) {
                                         {
@@ -285,6 +307,9 @@ fun LibraryScreen(
                         LazyColumn(
                             state = historyListState,
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+                            ),
                             verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
                         ) {
                             items(state.history, key = { it.id }) { item ->
@@ -292,6 +317,7 @@ fun LibraryScreen(
                                     track = item.track,
                                     isLiked = state.likedSongs.any { it.id == item.track.id },
                                      onPlay = { onPlayTrackWithContext(item.track, PlaybackOrigin.OTHER, state.history.map { it.track }) },
+                                    onLongClick = { onTrackLongClick(item.track, PlaybackOrigin.OTHER, state.history.map { it.track }) },
                                     onToggleLike = { isLiked -> onToggleLike(item.track, isLiked) }
                                 )
                             }
@@ -300,6 +326,7 @@ fun LibraryScreen(
                 }
             }
         }
+    }
     }
 }
 

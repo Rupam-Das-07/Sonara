@@ -1,5 +1,6 @@
 package com.example.sonara.feature.player.components
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -40,8 +41,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import com.example.sonara.domain.model.LyricWord
 import com.example.sonara.domain.model.Track
+import com.example.sonara.playback.client.PlaybackAudioFormat
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,8 +56,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -342,8 +350,11 @@ private const val FA_COMMIT_MAX_MS = 260
 private const val FA_COMMIT_BASE_MS = 220
 private const val FA_CANCEL_MS = 200
 private const val FA_BUTTON_MS = 300                  // neutral-start transition for transport buttons / a11y
-private const val FA_SWAP_OUT_MS = 110               // graceful fade for external / no-neighbour identity changes
-private const val FA_SWAP_IN_MS = 150
+const val EXPANDED_PLAYER_ENTER_DURATION_MS = 380
+const val EXPANDED_PLAYER_EXIT_DURATION_MS = 320
+const val EXPANDED_PLAYER_REDUCED_DURATION_MS = 150
+internal const val FA_SWAP_OUT_MS = 110               // graceful fade for external / no-neighbour identity changes
+internal const val FA_SWAP_IN_MS = 140
 private const val FA_EDGE_FALLBACK_DP = 16f          // used when system-gesture insets report zero
 
 /**
@@ -625,6 +636,7 @@ private fun TrackMetadata(
 fun ExpandedPlayerScreen(
     isExpanded: Boolean,
     playerState: PlayerUiState,
+    audioFormat: PlaybackAudioFormat? = null,
     lyricsState: LyricsUiState,
     onCollapse: () -> Unit,
     onPlay: () -> Unit,
@@ -686,6 +698,7 @@ fun ExpandedPlayerScreen(
     ) {
         ExpandedPlayerContent(
             playerState = playerState,
+            audioFormat = audioFormat,
             lyricsState = lyricsState,
             isExpanded = isExpanded,
             onCollapse = onCollapse,
@@ -722,6 +735,7 @@ fun ExpandedPlayerScreen(
 @Composable
 private fun ExpandedPlayerContent(
     playerState: PlayerUiState,
+    audioFormat: PlaybackAudioFormat? = null,
     lyricsState: LyricsUiState,
     isExpanded: Boolean,
     onCollapse: () -> Unit,
@@ -858,21 +872,25 @@ private fun ExpandedPlayerContent(
             )
         }
 
+        val configuration = LocalConfiguration.current
+        val isLandscapeOrientation = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
         // ── Main UI Layout (with status bar & nav bar insets) ──
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(top = 12.dp, bottom = 16.dp),
+                .displayCutoutPadding()
+                .padding(horizontal = if (isLandscapeOrientation) 20.dp else 24.dp)
+                .padding(top = if (isLandscapeOrientation) 6.dp else 12.dp, bottom = if (isLandscapeOrientation) 8.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ── TOP BAR (Minimize + NOW PLAYING + View / Romanize Actions) ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = if (isLandscapeOrientation) 4.dp else 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -973,6 +991,7 @@ private fun ExpandedPlayerContent(
                     ExpandedPlayerViewMode.PLAYER -> {
                         PlayerViewContent(
                             playerState = playerState,
+                            audioFormat = audioFormat,
                             isPlaying = playerState.isPlaying,
                             isDark = isDark,
                             breatheGlow = breatheGlow,
@@ -1025,6 +1044,48 @@ private fun ExpandedPlayerContent(
         }
     }
 }
+
+enum class ExpandedPlayerLayoutMode {
+    PORTRAIT,
+    LANDSCAPE
+}
+
+fun resolveExpandedPlayerLayoutMode(width: Dp, height: Dp): ExpandedPlayerLayoutMode =
+    if (width > height) ExpandedPlayerLayoutMode.LANDSCAPE else ExpandedPlayerLayoutMode.PORTRAIT
+
+fun calculateLandscapeArtworkSize(availableHeight: Dp): Dp {
+    val minClamp = if (availableHeight < 240.dp) 100.dp else 140.dp
+    return ((availableHeight - 90.dp) * 0.72f).coerceIn(minClamp, 240.dp)
+}
+
+fun resolveIsCompactLandscape(isLandscape: Boolean, availableWidth: Dp): Boolean {
+    return isLandscape && availableWidth < 700.dp
+}
+
+data class LyricsPaddings(val top: Dp, val bottom: Dp)
+
+fun calculateSyncedLyricsPaddings(isLandscape: Boolean, maxHeight: Dp): LyricsPaddings {
+    val top = if (isLandscape) {
+        ((maxHeight - 60.dp) * 0.40f).coerceIn(40.dp, 100.dp)
+    } else {
+        220.dp
+    }
+    val bottom = if (isLandscape) {
+        ((maxHeight - 60.dp) * 0.50f).coerceIn(60.dp, 140.dp)
+    } else {
+        280.dp
+    }
+    return LyricsPaddings(top, bottom)
+}
+
+fun calculatePlainLyricsPaddings(isLandscape: Boolean): LyricsPaddings {
+    return if (isLandscape) {
+        LyricsPaddings(top = 16.dp, bottom = 48.dp)
+    } else {
+        LyricsPaddings(top = 40.dp, bottom = 120.dp)
+    }
+}
+
 
 private data class ExpandedLayoutMetrics(
     val artworkSize: Dp,
@@ -1195,7 +1256,12 @@ private fun VideoQualityBottomSheet(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val configuration = LocalConfiguration.current
-    val maxSheetHeight = configuration.screenHeightDp.dp * 0.55f
+    val isCompactHeight = configuration.screenHeightDp < 480
+    val maxSheetHeight = if (isCompactHeight) {
+        (configuration.screenHeightDp.dp * 0.85f).coerceAtLeast(220.dp)
+    } else {
+        configuration.screenHeightDp.dp * 0.55f
+    }
 
     val availableOptions: List<VideoQualityOption> = remember(
         state.availableQualityOptions,
@@ -1241,11 +1307,17 @@ private fun VideoQualityBottomSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                    )
+                )
                 .heightIn(max = maxSheetHeight)
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp)
+                .padding(bottom = if (isCompactHeight) 12.dp else 16.dp)
         ) {
             // Header
             Text(
@@ -1554,6 +1626,7 @@ private fun VideoQualityOptionRow(
 @Composable
 private fun PlayerViewContent(
     playerState: PlayerUiState,
+    audioFormat: PlaybackAudioFormat? = null,
     isPlaying: Boolean,
     isDark: Boolean,
     breatheGlow: Float,
@@ -1593,9 +1666,18 @@ private fun PlayerViewContent(
         val availableHeight = maxHeight
         val availableWidth = maxWidth
         val isVideo = mediaContent != null
+        val layoutMode = resolveExpandedPlayerLayoutMode(availableWidth, availableHeight)
+        val isLandscape = layoutMode == ExpandedPlayerLayoutMode.LANDSCAPE
 
         // Balanced scaling ensuring artwork is close to screen center with natural spacing
         val baseMetrics = when {
+            isLandscape -> ExpandedLayoutMetrics(
+                artworkSize = calculateLandscapeArtworkSize(availableHeight),
+                artworkToMetaGap = 8.dp,
+                metaToProgressGap = 10.dp,
+                progressToTransportGap = 10.dp,
+                transportToVolumeGap = 10.dp
+            )
             availableHeight < 560.dp -> ExpandedLayoutMetrics(
                 artworkSize = 190.dp,
                 artworkToMetaGap = 14.dp,
@@ -1830,7 +1912,670 @@ private fun PlayerViewContent(
             }
         }
 
-        Column(
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1000.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // ── LEFT COLUMN: TRACK IDENTITY (Artwork / Video + Track Info) ──
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    if (isVideo) {
+                        val videoContainerWidth = (availableWidth * 0.44f - 16.dp).coerceAtLeast(180.dp)
+                        val videoContainerHeight = (availableHeight - 80.dp).coerceAtLeast(140.dp)
+                        val landscapeVideoLayout = VideoLayoutCalculator.calculateFittedDimensions(
+                            containerWidth = videoContainerWidth.value,
+                            containerHeight = videoContainerHeight.value,
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height,
+                            unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+                            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(videoContainerWidth)
+                                .height(if (landscapeVideoLayout.isWidthConstrained) landscapeVideoLayout.height.dp else videoContainerHeight)
+                                .background(Color.Black, shape = RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            mediaContent?.invoke(
+                                Modifier.size(
+                                    width = landscapeVideoLayout.width.dp,
+                                    height = landscapeVideoLayout.height.dp
+                                )
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.artworkSize + 12.dp)
+                                .pointerInput(reduceMotion, metrics.artworkSize) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val startX = down.position.x
+                                        val containerWidthPx = size.width.toFloat()
+
+                                        if (startX < leftExclusionPx || startX > containerWidthPx - rightExclusionPx) {
+                                            return@awaitEachGesture
+                                        }
+
+                                        finalizeInFlight()
+                                        velocityTracker.resetTracking()
+                                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                                        var totalAbsX = 0f
+                                        var totalAbsY = 0f
+                                        var directionResolved = false
+
+                                        val dragCompleted = drag(down.id) { change ->
+                                            val dx = change.positionChange().x
+                                            val dy = change.positionChange().y
+                                            totalAbsX += kotlin.math.abs(dx)
+                                            totalAbsY += kotlin.math.abs(dy)
+
+                                            if (!directionResolved && totalAbsY > totalAbsX * 1.5f && totalAbsX < deadzonePx * 3f) {
+                                                return@drag
+                                            }
+
+                                            change.consume()
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                            val projected = drag.value + dx
+                                            if (!directionResolved && kotlin.math.abs(projected) >= deadzonePx) {
+                                                directionResolved = true
+                                            }
+                                            if (directionResolved) {
+                                                val desiredUnder = when {
+                                                    projected < 0f -> latestPeekNext()?.toTransitionSnapshot(isVideo = isVideo)
+                                                    projected > 0f &&
+                                                        latestPlayerState.currentPositionMs <= FA_PREVIOUS_RESTART_THRESHOLD_MS ->
+                                                        latestPeekPrevious()?.toTransitionSnapshot(isVideo = isVideo)
+                                                    else -> null
+                                                }
+                                                if (desiredUnder?.trackId != underSnapshot?.trackId) {
+                                                    underSnapshot = desiredUnder
+                                                }
+                                            }
+
+                                            scope.launch {
+                                                drag.snapTo((drag.value + dx).coerceIn(-spanPx, spanPx))
+                                            }
+                                        }
+
+                                        if (!dragCompleted) {
+                                            settleCancel()
+                                        } else {
+                                            val velocityX = velocityTracker.calculateVelocity().x
+                                            when (
+                                                FallAwayRiseUp.decideCommit(
+                                                    offsetX = drag.value,
+                                                    velocityX = velocityX,
+                                                    distanceThresholdPx = commitDistancePx,
+                                                    velocityThresholdPx = velocityThresholdPx
+                                                )
+                                            ) {
+                                                SkipIntent.NEXT -> commitSkip(forward = true, releaseVelocityX = velocityX)
+                                                SkipIntent.PREVIOUS -> commitSkip(forward = false, releaseVelocityX = velocityX)
+                                                SkipIntent.CANCEL -> settleCancel()
+                                            }
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val under = underSnapshot
+                            if (under != null) {
+                                ArtworkCard(
+                                    snapshot = under,
+                                    isPlaying = isPlaying,
+                                    isDark = isDark,
+                                    breatheGlow = breatheGlow,
+                                    artworkSize = metrics.artworkSize,
+                                    modifier = Modifier.graphicsLayer {
+                                        val p = FallAwayRiseUp.progressForOffset(drag.value, spanPx)
+                                        val l = FallAwayRiseUp.layers(drag.value, p, maxFallPx, maxRisePx, maxEntryXPx, reduceMotion)
+                                        translationX = l.underTranslationX
+                                        translationY = l.underTranslationY
+                                        alpha = l.underAlpha
+                                    }
+                                )
+                            }
+                            ArtworkCard(
+                                snapshot = topSnapshot,
+                                isPlaying = isPlaying,
+                                isDark = isDark,
+                                breatheGlow = breatheGlow,
+                                artworkSize = metrics.artworkSize,
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        val p = FallAwayRiseUp.progressForOffset(drag.value, spanPx)
+                                        val l = FallAwayRiseUp.layers(drag.value, p, maxFallPx, maxRisePx, maxEntryXPx, reduceMotion)
+                                        translationX = l.topTranslationX
+                                        translationY = l.topTranslationY
+                                        alpha = l.topAlpha * swapAlpha.value
+                                    }
+                                    .semantics {
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("Next track") {
+                                                buttonSkip(forward = true)
+                                                true
+                                            },
+                                            CustomAccessibilityAction("Previous track") {
+                                                buttonSkip(forward = false)
+                                                true
+                                            }
+                                        )
+                                    }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // ── METADATA & QUICK ACTIONS ROW ──
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            val under = underSnapshot
+                            if (under != null) {
+                                TrackMetadata(
+                                    snapshot = under,
+                                    modifier = Modifier.graphicsLayer {
+                                        val p = FallAwayRiseUp.progressForOffset(drag.value, spanPx)
+                                        val l = FallAwayRiseUp.layers(drag.value, p, maxFallPx, maxRisePx, maxEntryXPx, reduceMotion)
+                                        translationY = l.underTranslationY * FA_METADATA_TRAVEL_FRACTION
+                                        alpha = l.underAlpha
+                                    },
+                                    isVideo = isVideo
+                                )
+                            }
+                            TrackMetadata(
+                                snapshot = topSnapshot,
+                                modifier = Modifier.graphicsLayer {
+                                    val p = FallAwayRiseUp.progressForOffset(drag.value, spanPx)
+                                    val l = FallAwayRiseUp.layers(drag.value, p, maxFallPx, maxRisePx, maxEntryXPx, reduceMotion)
+                                    translationY = l.topTranslationY * FA_METADATA_TRAVEL_FRACTION
+                                    alpha = l.topAlpha * swapAlpha.value
+                                },
+                                isVideo = isVideo
+                            )
+                        }
+
+                        // Quick Action Buttons (Favorite + Playlist + Download)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SonaraIconButton(
+                                onClick = onToggleFavorite,
+                                contentDescription = "Toggle Favorite",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = if (playerState.isFavorite) PhosphorIcons.HeartFilled else PhosphorIcons.Heart,
+                                    contentDescription = "Toggle Favorite",
+                                    tint = if (playerState.isFavorite) colors.favoriteActive else colors.secondaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = onAddPlaylist,
+                                contentDescription = "Add to Playlist",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.ListPlus,
+                                    contentDescription = "Add to Playlist",
+                                    tint = colors.secondaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            if (videoQualityState == null) {
+                                SonaraIconButton(
+                                    onClick = onToggleDownload,
+                                    contentDescription = if (isDownloaded) stringResource(R.string.action_downloaded) else stringResource(R.string.action_download),
+                                    variant = SonaraIconButtonVariant.Ghost,
+                                    size = 38.dp
+                                ) {
+                                    if (isDownloading) {
+                                        SonaraLoadingIndicator(
+                                            size = 18.dp,
+                                            color = colors.accent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isDownloaded) PhosphorIcons.CheckCircle else PhosphorIcons.DownloadSimple,
+                                            contentDescription = if (isDownloaded) stringResource(R.string.action_downloaded) else stringResource(R.string.action_download),
+                                            tint = if (isDownloaded) colors.accent else colors.secondaryText,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!isVideo && availableHeight >= 220.dp) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        ExpandedPlaybackQuality(
+                            mediaId = playerState.trackId,
+                            audioFormat = audioFormat,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                            isVideo = false,
+                            errorMessage = playerState.errorMessage
+                        )
+                    } else if (isVideo && videoQualityState != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        VideoActionControlsRow(
+                            isDownloaded = isDownloaded,
+                            isDownloading = isDownloading,
+                            onToggleDownload = onToggleDownload,
+                            qualityState = videoQualityState,
+                            onOpenQualitySheet = onOpenQualitySheet
+                        )
+                    }
+                }
+
+                // ── RIGHT COLUMN: PLAYBACK INTERACTIONS & CONTROLS ──
+                Column(
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    // 1. Playback Progress Rail & Timestamps
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ExpandedSegmentedProgressRail(
+                            progress = if (playerState.isLive) 1f else playerState.progress,
+                            onSeek = if (playerState.isLive) { {} } else onSeek,
+                            isDark = isDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (playerState.isPositionAvailable) {
+                                    formatTime(playerState.currentPositionMs / 1000L)
+                                } else {
+                                    "--:--"
+                                },
+                                style = typography.playbackTiming.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = colors.secondaryText
+                            )
+                            if (playerState.isLive) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(colors.accent.copy(alpha = 0.2f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "LIVE",
+                                        style = typography.playbackTiming.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = colors.accent
+                                    )
+                                }
+                            } else if (playerState.isUpcoming) {
+                                Text(
+                                    text = "UPCOMING",
+                                    style = typography.playbackTiming.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = colors.secondaryText
+                                )
+                            } else {
+                                Text(
+                                    text = if (playerState.durationMs > 0L) formatTime(playerState.durationMs / 1000L) else "--:--",
+                                    style = typography.playbackTiming.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = colors.secondaryText
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // 2. Transport Controls (Adaptive for Compact vs Standard Landscape)
+                    val inactiveTransportTint = if (isVideo) colors.primaryText.copy(alpha = 0.75f) else colors.secondaryText.copy(alpha = 0.60f)
+                    val shuffleTint = if (playerState.isShuffled) colors.accent else inactiveTransportTint
+                    val repeatTint = if (playerState.repeatMode != 0) colors.accent else inactiveTransportTint
+                    val repeatIcon = if (playerState.repeatMode == 2) PhosphorIcons.RepeatOnce else PhosphorIcons.Repeat
+                    val isCompactLandscape = resolveIsCompactLandscape(isLandscape, availableWidth)
+
+                    if (isCompactLandscape) {
+                        // Secondary Mode Toggles Row (Shuffle far-left, Repeat far-right: generous spacing, 0 touch overlap)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SonaraIconButton(
+                                onClick = onToggleShuffle,
+                                contentDescription = "Toggle Shuffle",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Shuffle,
+                                    contentDescription = "Toggle Shuffle",
+                                    tint = shuffleTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = onToggleRepeat,
+                                contentDescription = "Toggle Repeat",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = repeatIcon,
+                                    contentDescription = "Toggle Repeat",
+                                    tint = repeatTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Primary 5-Button Playback Transport (wide non-overlapping 48dp bounds)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SonaraIconButton(
+                                onClick = { buttonSkip(forward = false) },
+                                contentDescription = "Previous Track",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.SkipBack,
+                                    contentDescription = "Previous Track",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = onSeekBackward10,
+                                contentDescription = "Seek backward 10 seconds",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay10,
+                                    contentDescription = "Seek backward 10 seconds",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .shadow(
+                                        elevation = 12.dp,
+                                        shape = CircleShape,
+                                        spotColor = colors.accent.copy(alpha = 0.45f),
+                                        ambientColor = colors.accent.copy(alpha = 0.25f)
+                                    )
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            if (isPlaying) onPause() else onPlay()
+                                        }
+                                    )
+                                    .semantics {
+                                        contentDescription = if (isPlaying) "Pause" else "Play"
+                                        role = Role.Button
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (playerState.isBuffering) {
+                                    SonaraLoadingIndicator(size = 26.dp, color = colors.onAccent)
+                                } else {
+                                    PlayPauseMorph(
+                                        isPlaying = isPlaying,
+                                        size = 26.dp,
+                                        color = colors.onAccent
+                                    )
+                                }
+                            }
+
+                            SonaraIconButton(
+                                onClick = onSeekForward10,
+                                contentDescription = "Seek forward 10 seconds",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forward10,
+                                    contentDescription = "Seek forward 10 seconds",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = { buttonSkip(forward = true) },
+                                contentDescription = "Next Track",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.SkipForward,
+                                    contentDescription = "Next Track",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        // Standard Wide Landscape: 7-Button Single Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SonaraIconButton(
+                                onClick = onToggleShuffle,
+                                contentDescription = "Toggle Shuffle",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Shuffle,
+                                    contentDescription = "Toggle Shuffle",
+                                    tint = shuffleTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = { buttonSkip(forward = false) },
+                                contentDescription = "Previous Track",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.SkipBack,
+                                    contentDescription = "Previous Track",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = onSeekBackward10,
+                                contentDescription = "Seek backward 10 seconds",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay10,
+                                    contentDescription = "Seek backward 10 seconds",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .shadow(
+                                        elevation = 12.dp,
+                                        shape = CircleShape,
+                                        spotColor = colors.accent.copy(alpha = 0.45f),
+                                        ambientColor = colors.accent.copy(alpha = 0.25f)
+                                    )
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            if (isPlaying) onPause() else onPlay()
+                                        }
+                                    )
+                                    .semantics {
+                                        contentDescription = if (isPlaying) "Pause" else "Play"
+                                        role = Role.Button
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (playerState.isBuffering) {
+                                    SonaraLoadingIndicator(size = 26.dp, color = colors.onAccent)
+                                } else {
+                                    PlayPauseMorph(
+                                        isPlaying = isPlaying,
+                                        size = 26.dp,
+                                        color = colors.onAccent
+                                    )
+                                }
+                            }
+
+                            SonaraIconButton(
+                                onClick = onSeekForward10,
+                                contentDescription = "Seek forward 10 seconds",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forward10,
+                                    contentDescription = "Seek forward 10 seconds",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = { buttonSkip(forward = true) },
+                                contentDescription = "Next Track",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.SkipForward,
+                                    contentDescription = "Next Track",
+                                    tint = colors.primaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            SonaraIconButton(
+                                onClick = onToggleRepeat,
+                                contentDescription = "Toggle Repeat",
+                                variant = SonaraIconButtonVariant.Ghost,
+                                size = 38.dp
+                            ) {
+                                Icon(
+                                    imageVector = repeatIcon,
+                                    contentDescription = "Toggle Repeat",
+                                    tint = repeatTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // 3. Smooth Volume Control Row
+                    ExpandedVolumeControl(
+                        volume = playerState.volume,
+                        isMuted = playerState.isMuted,
+                        onVolumeChange = onVolumeChange,
+                        onToggleMute = onToggleMute,
+                        isDark = isDark,
+                        isVideo = isVideo
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 4. Compact Audio Output Routing Row
+                    ExpandedAudioOutputRow(
+                        state = audioOutputState,
+                        onClick = onOpenAudioOutputSelector
+                    )
+                }
+            }
+        } else {
+            Column(
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .fillMaxWidth()
@@ -2054,7 +2799,7 @@ private fun PlayerViewContent(
                         Icon(
                             imageVector = if (playerState.isFavorite) PhosphorIcons.HeartFilled else PhosphorIcons.Heart,
                             contentDescription = "Toggle Favorite",
-                            tint = if (playerState.isFavorite) Color(0xFFFF6B81) else colors.secondaryText,
+                            tint = if (playerState.isFavorite) colors.favoriteActive else colors.secondaryText,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -2181,6 +2926,17 @@ private fun PlayerViewContent(
                         )
                     }
                 }
+            }
+
+            if (!isVideo) {
+                Spacer(modifier = Modifier.height(4.dp))
+                ExpandedPlaybackQuality(
+                    mediaId = playerState.trackId,
+                    audioFormat = audioFormat,
+                    modifier = Modifier.fillMaxWidth(),
+                    isVideo = false,
+                    errorMessage = playerState.errorMessage
+                )
             }
 
             Spacer(modifier = Modifier.height(metrics.progressToTransportGap))
@@ -2343,6 +3099,7 @@ private fun PlayerViewContent(
         }
     }
 }
+}
 
 /**
  * Compact Audio Output device indicator row positioned below volume control.
@@ -2359,11 +3116,7 @@ private fun ExpandedAudioOutputRow(
 
     val activeDevice = state.activeDevice
     val deviceName = getLocalizedDeviceName(activeDevice)
-    val icon = getDeviceIcon(activeDevice.type)
-    val outputText = androidx.compose.ui.res.stringResource(
-        com.example.sonara.R.string.audio_output_current_output,
-        deviceName
-    )
+    val icon = getDeviceIcon(activeDevice)
 
     Row(
         modifier = modifier
@@ -2380,13 +3133,13 @@ private fun ExpandedAudioOutputRow(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = outputText,
+            contentDescription = deviceName,
             tint = colors.accent,
             modifier = Modifier.size(17.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = outputText,
+            text = deviceName,
             style = typography.artistMetadata.copy(
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
@@ -2606,8 +3359,9 @@ private fun SmoothVolumeSlider(
 
         // 3. Sleek subtle thumb indicator
         val thumbX = fillWidth.coerceIn(thumbRadius, size.width - thumbRadius)
+        val thumbColor = if (colors.isDark) colors.primaryText else colors.accent
         drawCircle(
-            color = Color.White,
+            color = thumbColor,
             radius = thumbRadius,
             center = Offset(thumbX, yCenter)
         )
@@ -2721,11 +3475,15 @@ private fun LyricsViewContent(
 ) {
     val colors = SonaraTheme.colors
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .padding(vertical = 4.dp)
     ) {
+        val isLandscape = maxWidth > maxHeight
+        val (syncedTopPadding, syncedBottomPadding) = calculateSyncedLyricsPaddings(isLandscape, maxHeight)
+        val (plainTopPadding, plainBottomPadding) = calculatePlainLyricsPaddings(isLandscape)
+
         when (state) {
             is LyricsUiState.Loading -> {
                 Box(
@@ -2753,8 +3511,8 @@ private fun LyricsViewContent(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(top = 220.dp, bottom = 280.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 16.dp),
+                        contentPadding = PaddingValues(top = syncedTopPadding, bottom = syncedBottomPadding)
                     ) {
                         itemsIndexed(
                             items = state.lines,
@@ -2839,8 +3597,8 @@ private fun LyricsViewContent(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(top = 40.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 16.dp),
+                    contentPadding = PaddingValues(top = plainTopPadding, bottom = plainBottomPadding),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     itemsIndexed(lines) { index, lineText ->

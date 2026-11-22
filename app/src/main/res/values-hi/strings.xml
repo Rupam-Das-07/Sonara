@@ -47,6 +47,22 @@
     <string name="palette_dynamic_wallpaper_desc">डिवाइस वॉलपेपर से प्राप्त मटेरियल यू रंग।</string>
     <string name="palette_dynamic_wallpaper_unsupported">एंड्रॉइड 12+ आवश्यक (सोनारा क्लासिक पर डिफॉल्ट)</string>
     <string name="palette_dynamic_wallpaper_monet_active">मोनेट एक्टिव</string>
+    <string name="palette_peach_sunset">पीच सनसेट</string>
+    <string name="palette_peach_sunset_desc">वार्म पीच, कोरल और क्रीम</string>
+    <string name="palette_burgundy">बरगंडी</string>
+    <string name="palette_burgundy_desc">शाही वाइन, प्लम और म्यूटेड गोल्ड</string>
+    <string name="palette_arctic_teal">आर्कटिक टील</string>
+    <string name="palette_arctic_teal_desc">ग्लेशियल टील, एक्वा और मिंट</string>
+    <string name="palette_mocha">मोका</string>
+    <string name="palette_mocha_desc">कॉफी, सैंड और कारमेल लाते</string>
+    <string name="palette_golden_hour">गोल्डन ऑवर</string>
+    <string name="palette_golden_hour_desc">सूर्यास्त का सुनहरा और शहद रंग</string>
+    <string name="palette_cherry_cola">चेरी कोला</string>
+    <string name="palette_cherry_cola_desc">चेरी रेड और डार्क कोला</string>
+    <string name="palette_citrus_grove">सिट्रस ग्रोव</string>
+    <string name="palette_citrus_grove_desc">लाइम, चार्ट्रयूज़ और ऑलिव</string>
+    <string name="palette_aurora_borealis">ऑरोरा बोरियालिस</string>
+    <string name="palette_aurora_borealis_desc">एमराल्ड, टील और वॉयलेट ग्लो</string>
     <string name="language_system_default">सिस्टम डिफ़ॉल्ट</string>
 
     <string name="setting_app_language">ऐप की भाषा</string>
@@ -54,6 +70,9 @@
 
     <string name="setting_reduce_motion">थीम एनिमेशन कम करें</string>
     <string name="setting_reduce_motion_desc">एनिमेटेड थीम संक्रमण कम करें</string>
+
+    <string name="setting_haptic_feedback">हैप्टिक फीडबैक</string>
+    <string name="setting_haptic_feedback_desc">प्लेबैक नियंत्रण और मुख्य क्रियाओं पर कंपन करें</string>
 
     <string name="setting_streaming_quality">स्ट्रीमिंग क्वालिटी</string>
 
@@ -155,7 +174,7 @@
     <string name="search_no_songs_title">कोई गाना नहीं मिला</string>
     <string name="search_no_songs_message">\"%1$s\" के लिए कोई आधिकारिक गाना नहीं मिला। वीडियो टैब देखें या अन्य शब्द आज़माएं।</string>
     <string name="search_no_videos_title">कोई वीडियो नहीं मिला</string>
-    <string name="search_no_videos_message">\"%1$s\" के लिए कोई YouTube वीडियो नहीं मिला। गाने टैब देखें या अन्य शब्द आज़माएं।</string>
+    <string name="search_no_videos_message">\"%1$s\" के लिए कोई वीडियो नहीं मिला। गाने टैब देखें या अन्य शब्द आज़माएं।</string>
 
     <!-- Home Screen -->
     <string name="home_quick_picks">क्विक पिक्स</string>
@@ -229,7 +248,7 @@
     <!-- Spotify Playlist Import -->
     <string name="import_title">प्लेलिस्ट इंपोर्ट करें</string>
     <string name="import_button">इंपोर्ट</string>
-    <string name="import_select_file">स्पॉटिफ़ाई एक्सपोर्ट फ़ाइल चुनें</string>
+    <string name="import_select_file">प्लेलिस्ट एक्सपोर्ट फ़ाइल चुनें</string>
     <string name="import_select_file_desc">सोनारा में अपनी प्लेलिस्ट इंपोर्ट करने के लिए एक Exportify CSV फ़ाइल चुनें।</string>
     <string name="import_parsing">फ़ाइल पढ़ी जा रही है…</string>
     <string name="import_matching">गाने मिलाए जा रहे हैं (%1$d/%2$d)…</string>
@@ -246,7 +265,7 @@
     <string name="import_duplicates_merged">%1$d डुप्लिकेट गाने मिला दिए गए</string>
     <string name="import_persisting">प्लेलिस्ट बनाई जा रही है…</string>
     <string name="import_playlist_name_label">प्लेलिस्ट का नाम</string>
-    <string name="import_reason_no_candidates">YouTube Music पर कोई गाना नहीं मिला</string>
+    <string name="import_reason_no_candidates">कोई गाना नहीं मिला</string>
     <string name="import_reason_below_threshold">कम सटीकता का मिलान</string>
     <string name="import_reason_local_file">लोकल फ़ाइल (स्ट्रीमिंग के लिए उपलब्ध नहीं)</string>
     <string name="import_reason_episode">पॉडकास्ट एपिसोड</string>
@@ -265,7 +284,6 @@
     <string name="action_downloaded">डाउनलोड किया गया</string>
     <string name="action_downloading">डाउनलोड हो रहा है…</string>
     <!-- SoundCloud Integration -->
-    <string name="source_soundcloud">साउंडक्लाउड</string>
-    <string name="source_youtube_music">यूट्यूब म्यूज़िक</string>
-    <string name="download_unsupported_soundcloud">साउंडक्लाउड ट्रैक के लिए ऑफ़लाइन डाउनलोड समर्थিত नहीं है</string>
+    <string name="download_unsupported_soundcloud">इस ट्रैक के लिए ऑफ़लाइन डाउनलोड समर्थित नहीं है</string>
+    <string name="playback_quality_unavailable">ऑडियो गुणवत्ता उपलब्ध नहीं है</string>
 </resources>

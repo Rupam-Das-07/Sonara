@@ -47,6 +47,22 @@
     <string name="palette_dynamic_wallpaper_desc">آپ کے ڈیوائس کے وال پیپر سے اخذ کردہ میٹریل یو رنگ۔</string>
     <string name="palette_dynamic_wallpaper_unsupported">اینڈرائیڈ 12+ درکار ہے (سونارا کلاسک پر ڈیفالٹ)</string>
     <string name="palette_dynamic_wallpaper_monet_active">مونیٹ فعال</string>
+    <string name="palette_peach_sunset">پیچ سن سیٹ</string>
+    <string name="palette_peach_sunset_desc">گرم پیچ، کورل اور کریم</string>
+    <string name="palette_burgundy">برگنڈی</string>
+    <string name="palette_burgundy_desc">شاہی وائن، پلم اور مدہم سنہرا</string>
+    <string name="palette_arctic_teal">آرکٹک ٹیل</string>
+    <string name="palette_arctic_teal_desc">برفانی ٹیل اور پودینہ سبز</string>
+    <string name="palette_mocha">موکا</string>
+    <string name="palette_mocha_desc">کافی، ریت اور کیریمل لاٹے</string>
+    <string name="palette_golden_hour">گولڈن آور</string>
+    <string name="palette_golden_hour_desc">غروب آفتاب کی سنہری چمک</string>
+    <string name="palette_cherry_cola">چیری کولا</string>
+    <string name="palette_cherry_cola_desc">چیری سرخ اور گہرا کولا</string>
+    <string name="palette_citrus_grove">سائٹرس گروو</string>
+    <string name="palette_citrus_grove_desc">لیموں اور زیتونی سبز</string>
+    <string name="palette_aurora_borealis">ارورا بوریالس</string>
+    <string name="palette_aurora_borealis_desc">زمرد، ٹیل اور بنفشی چمک</string>
     <string name="language_system_default">سسٹم ڈیفالٹ</string>
 
     <string name="setting_app_language">ایپ کی زبان</string>
@@ -54,6 +70,9 @@
 
     <string name="setting_reduce_motion">تھیم اینیمیشن کم کریں</string>
     <string name="setting_reduce_motion_desc">اینیمیٹڈ تھیم کی تبدیلی کو کم کریں</string>
+
+    <string name="setting_haptic_feedback">ہیپٹک فیڈ بیک</string>
+    <string name="setting_haptic_feedback_desc">پلے بیک کنٹرولز اور اہم تعاملات پر وائبریشن</string>
 
     <string name="setting_streaming_quality">اسٹریمنگ کوالٹی</string>
 
@@ -155,7 +174,7 @@
     <string name="search_no_songs_title">کوئی گانا نہیں ملا</string>
     <string name="search_no_songs_message">\"%1$s\" کے لیے کوئی گانا نہیں ملا۔ ویڈیوز ٹیب دیکھیں یا دیگر الفاظ آزمائیں۔</string>
     <string name="search_no_videos_title">کوئی ویڈیو نہیں ملی</string>
-    <string name="search_no_videos_message">\"%1$s\" کے لیے کوئی YouTube ویڈیو نہیں ملی۔ گانے ٹیب دیکھیں یا دیگر الفاظ آزمائیں۔</string>
+    <string name="search_no_videos_message">\"%1$s\" کے لیے کوئی ویڈیو نہیں ملی۔ گانے ٹیب دیکھیں یا دیگر الفاظ آزمائیں۔</string>
 
     <!-- Home Screen -->
     <string name="home_quick_picks">فوری انتخاب</string>
@@ -229,7 +248,7 @@
     <!-- Spotify Playlist Import -->
     <string name="import_title">پلے لسٹ امپورٹ کریں</string>
     <string name="import_button">امپورٹ</string>
-    <string name="import_select_file">اسپاٹیفائی ایکسپورٹ فائل منتخب کریں</string>
+    <string name="import_select_file">پلے لسٹ ایکسپورٹ فائل منتخب کریں</string>
     <string name="import_select_file_desc">سونارا میں اپنی پلے لسٹ امپورٹ کرنے کے لیے Exportify CSV فائل کا انتخاب کریں۔</string>
     <string name="import_parsing">فائل پڑھی جا رہی ہے…</string>
     <string name="import_matching">گانے ملائے جا رہے ہیں (%1$d/%2$d)…</string>
@@ -246,7 +265,7 @@
     <string name="import_duplicates_merged">%1$d ڈپلیکیٹ گانے ضم کر دیے گئے</string>
     <string name="import_persisting">پلے لسٹ بنائی جا رہی ہے…</string>
     <string name="import_playlist_name_label">پلے لسٹ کا نام</string>
-    <string name="import_reason_no_candidates">یوٹیوب میوزک پر کوئی گانا نہیں ملا</string>
+    <string name="import_reason_no_candidates">کوئی گانا نہیں ملا</string>
     <string name="import_reason_below_threshold">کم اعتماد کا میچ</string>
     <string name="import_reason_local_file">لوکل فائل (آن لائن دستیاب نہیں)</string>
     <string name="import_reason_episode">پوڈکاسٹ قسط</string>
@@ -265,7 +284,6 @@
     <string name="action_downloaded">ڈاؤن لوڈ ہو چکا</string>
     <string name="action_downloading">ڈاؤن لوڈ ہو رہا ہے…</string>
     <!-- SoundCloud Integration -->
-    <string name="source_soundcloud">ساؤنڈ کلاؤڈ</string>
-    <string name="source_youtube_music">یوٹیوب میوزک</string>
-    <string name="download_unsupported_soundcloud">ساؤنڈ کلاؤڈ ٹریکس کے لیے آف لائن ڈاؤن لوڈ سپورٹ نہیں ہے</string>
+    <string name="download_unsupported_soundcloud">اس ٹریک کے لیے آف لائن ڈاؤن لوڈ سپورٹ نہیں ہے</string>
+    <string name="playback_quality_unavailable">آڈیو کا معیار دستیاب نہیں</string>
 </resources>

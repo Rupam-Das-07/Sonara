@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,108 +84,188 @@ fun ArtistDetailScreen(
 
     val trackCount = (tracksModule as? HomeModule.Ready)?.value?.size ?: 0
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = dimensions.space2Xl),
-        verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
-    ) {
-        // ── 2. Large Artist Artwork Header with Soft Gradient Dissolve ───────────────────────────
-        item(key = "artist-large-header") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .testTag("artist-hero")
-                    .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                    .background(colors.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                // Keep the monogram underneath Coil so a loading or failed image request
-                // naturally reveals the same fallback as a missing URL.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Monogram(name = artist.name, textStyle = typography.display)
-                }
-                if (!artist.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = artist.imageUrl,
-                        contentDescription = "${artist.name} artwork",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
 
-                // Dissolved gradient from artwork into theme background
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.35f to Color.Transparent,
-                                    0.75f to colors.background.copy(alpha = 0.65f),
-                                    1.0f to colors.background
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = dimensions.space2Xl),
+            verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
+        ) {
+            if (isLandscape) {
+                // ── Landscape Deliberate Artist Hero Arrangement ────────────────────────────────
+                item(key = "artist-landscape-hero") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("artist-hero")
+                            .padding(horizontal = dimensions.spaceLg, vertical = dimensions.spaceSm),
+                        horizontalArrangement = Arrangement.spacedBy(dimensions.spaceLg),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left: Controlled Circular Artist Portrait
+                        Box(
+                            modifier = Modifier
+                                .size(136.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(colors.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Monogram(name = artist.name, textStyle = typography.sectionTitle)
+                            }
+                            if (!artist.imageUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = artist.imageUrl,
+                                    contentDescription = "${artist.name} artwork",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                            }
+                        }
+
+                        // Right: Artist Name + Metadata + Play All Action
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
+                        ) {
+                            Text(
+                                text = artist.name,
+                                style = typography.display.copy(fontSize = 28.sp),
+                                color = colors.primaryText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        )
-                )
-            }
-        }
 
-        // ── 2. Editorial metadata + actions ──────────────────────────────────────────────────────
-        item(key = "artist-metadata") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dimensions.spaceLg),
-                verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
-            ) {
-                // Artist name — Clash Display Bold, left-aligned
-                Text(
-                    text = artist.name,
-                    style = typography.display,
-                    color = colors.primaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                            val metaLine = buildString {
+                                if (artist.genre.isNotBlank()) append(artist.genre)
+                                if (artist.genre.isNotBlank() && trackCount > 0) append(" • ")
+                                if (trackCount > 0) append("$trackCount tracks")
+                            }
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine,
+                                    style = typography.secondaryBody,
+                                    color = colors.secondaryText
+                                )
+                            }
 
-                // Genre + track count metadata
-                val metaLine = buildString {
-                    if (artist.genre.isNotBlank()) append(artist.genre)
-                    if (artist.genre.isNotBlank() && trackCount > 0) append(" • ")
-                    if (trackCount > 0) append("$trackCount tracks")
+                            if (tracksModule is HomeModule.Ready && tracksModule.value.isNotEmpty()) {
+                                SonaraButton(
+                                    text = "Play All",
+                                    onClick = { onPlayTrackWithContext(tracksModule.value.first(), tracksModule.value) },
+                                    variant = SonaraButtonVariant.Primary,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PhosphorIcons.Play,
+                                            contentDescription = null,
+                                            tint = colors.onAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
-                if (metaLine.isNotBlank()) {
-                    Text(
-                        text = metaLine,
-                        style = typography.secondaryBody,
-                        color = colors.secondaryText
-                    )
-                }
-
-                // Play All — left-aligned, visible only when tracks are ready and non-empty
-                if (tracksModule is HomeModule.Ready && tracksModule.value.isNotEmpty()) {
-                    SonaraButton(
-                        text = "Play All",
-                        onClick = { onPlayTrackWithContext(tracksModule.value.first(), tracksModule.value) },
-                        variant = SonaraButtonVariant.Primary,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = PhosphorIcons.Play,
-                                contentDescription = null,
-                                tint = colors.onAccent,
-                                modifier = Modifier.size(16.dp)
+            } else {
+                // ── 2. Large Artist Artwork Header with Soft Gradient Dissolve (Portrait) ──────
+                item(key = "artist-large-header") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .testTag("artist-hero")
+                            .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                            .background(colors.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Monogram(name = artist.name, textStyle = typography.display)
+                        }
+                        if (!artist.imageUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = artist.imageUrl,
+                                contentDescription = "${artist.name} artwork",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.35f to Color.Transparent,
+                                            0.75f to colors.background.copy(alpha = 0.65f),
+                                            1.0f to colors.background
+                                        )
+                                    )
+                                )
+                        )
+                    }
+                }
+
+                // ── 2. Editorial metadata + actions (Portrait) ─────────────────────────────────
+                item(key = "artist-metadata") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = dimensions.spaceLg),
+                        verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
+                    ) {
+                        Text(
+                            text = artist.name,
+                            style = typography.display,
+                            color = colors.primaryText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        val metaLine = buildString {
+                            if (artist.genre.isNotBlank()) append(artist.genre)
+                            if (artist.genre.isNotBlank() && trackCount > 0) append(" • ")
+                            if (trackCount > 0) append("$trackCount tracks")
+                        }
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                style = typography.secondaryBody,
+                                color = colors.secondaryText
+                            )
+                        }
+
+                        if (tracksModule is HomeModule.Ready && tracksModule.value.isNotEmpty()) {
+                            SonaraButton(
+                                text = "Play All",
+                                onClick = { onPlayTrackWithContext(tracksModule.value.first(), tracksModule.value) },
+                                variant = SonaraButtonVariant.Primary,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Play,
+                                        contentDescription = null,
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
-        }
 
         // ── 3. Artist Playlists shelf ─────────────────────────────────────────────────────────────
         if (playlistsModule is HomeModule.Ready && playlistsModule.value.isNotEmpty()) {
@@ -287,5 +370,6 @@ fun ArtistDetailScreen(
                 }
             }
         }
+    }
     }
 }

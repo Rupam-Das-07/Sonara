@@ -18,12 +18,20 @@ class ColorPaletteDomainTest {
             "LAVENDER",
             "MIDNIGHT",
             "AMOLED_BLACK",
-            "DYNAMIC_WALLPAPER"
+            "DYNAMIC_WALLPAPER",
+            "PEACH_SUNSET",
+            "BURGUNDY",
+            "ARCTIC_TEAL",
+            "MOCHA",
+            "GOLDEN_HOUR",
+            "CHERRY_COLA",
+            "CITRUS_GROVE",
+            "AURORA_BOREALIS"
         )
         for (req in required) {
             assertTrue("Palette $req must exist in ColorPalette enum", names.contains(req))
         }
-        assertEquals(8, ColorPalette.entries.size)
+        assertEquals(16, ColorPalette.entries.size)
     }
 
     @Test

@@ -2,13 +2,18 @@ package com.example.sonara.feature.home
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.example.sonara.core.ui.motion.LocalReduceMotion
 import com.example.sonara.core.ui.motion.SonaraMotion
 import com.example.sonara.core.ui.theme.SonaraTheme
@@ -76,6 +81,7 @@ fun HomeScreen(
     },
     onToggleLike: (Track, Boolean) -> Unit,
     isLiked: (String) -> Boolean,
+    isDownloaded: (String) -> Boolean = { false },
     contentPadding: PaddingValues = PaddingValues(),
     modifier: Modifier = Modifier,
     onTrackLongClick: (Track, PlaybackOrigin, List<Track>) -> Unit = { _, _, _ -> }
@@ -173,6 +179,8 @@ fun HomeScreen(
                     },
                     onToggleLike = onToggleLike,
                     isLiked = isLiked,
+                    isOffline = state.isOffline,
+                    isDownloaded = isDownloaded,
                     modifier = Modifier.padding(contentPadding)
                 )
             }
@@ -194,23 +202,30 @@ private fun HomeFeed(
     onPlayTrackWithContext: (Track, PlaybackOrigin, List<Track>) -> Unit = { track, origin, _ -> onPlayTrackWithOrigin(track, origin) },
     onToggleLike: (Track, Boolean) -> Unit,
     isLiked: (String) -> Boolean,
+    isDownloaded: (String) -> Boolean = { false },
     contentPadding: PaddingValues = PaddingValues(),
     modifier: Modifier = Modifier,
     onTrackLongClick: (Track, PlaybackOrigin, List<Track>) -> Unit = { _, _, _ -> }
 ) {
     val dimensions = SonaraTheme.dimensions
 
-    LazyColumn(
-        state = listState,
+    Box(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = dimensions.spaceLg,
-            end = dimensions.spaceLg,
-            top = contentPadding.calculateTopPadding() + dimensions.spaceSm,
-            bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
-        ),
-        verticalArrangement = Arrangement.spacedBy(dimensions.spaceLg)
+        contentAlignment = Alignment.TopCenter
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = dimensions.spaceLg,
+                end = dimensions.spaceLg,
+                top = contentPadding.calculateTopPadding() + dimensions.spaceSm,
+                bottom = contentPadding.calculateBottomPadding() + dimensions.spaceLg
+            ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.spaceLg)
+        ) {
         // 1. Contextual greeting (flushed with content edge)
         item(key = "greeting") {
             HomeGreeting()
@@ -258,5 +273,6 @@ private fun HomeFeed(
             onToggleLike = onToggleLike,
             isLiked = isLiked
         )
+    }
     }
 }

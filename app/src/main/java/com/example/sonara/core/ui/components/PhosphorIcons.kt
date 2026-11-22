@@ -1493,4 +1493,328 @@ object PhosphorIcons {
             close()
         }
     }.build()
+
+    /** Soundbar (Audio Output - Home Theater / TV Soundbar) */
+    val Soundbar: ImageVector = ImageVector.Builder(
+        name = "PhosphorSoundbar",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Main horizontal bar body
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 8f)
+            lineTo(20f, 8f)
+            arcTo(2f, 2f, 0f, false, true, 22f, 10f)
+            lineTo(22f, 14f)
+            arcTo(2f, 2f, 0f, false, true, 20f, 16f)
+            lineTo(4f, 16f)
+            arcTo(2f, 2f, 0f, false, true, 2f, 14f)
+            lineTo(2f, 10f)
+            arcTo(2f, 2f, 0f, false, true, 4f, 8f)
+            close()
+            // Left speaker driver
+            moveTo(7.5f, 12f)
+            arcTo(1.5f, 1.5f, 0f, true, true, 4.5f, 12f)
+            arcTo(1.5f, 1.5f, 0f, true, true, 7.5f, 12f)
+            close()
+            // Right speaker driver
+            moveTo(19.5f, 12f)
+            arcTo(1.5f, 1.5f, 0f, true, true, 16.5f, 12f)
+            arcTo(1.5f, 1.5f, 0f, true, true, 19.5f, 12f)
+            close()
+            // Center LED indicator
+            moveTo(11.5f, 12f)
+            lineTo(12.5f, 12f)
+        }
+    }.build()
+
+    /** SpeakerBox (Audio Output - Standalone Bluetooth / Cabinet Speaker) */
+    val SpeakerBox: ImageVector = ImageVector.Builder(
+        name = "PhosphorSpeakerBox",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Cabinet body
+            moveTo(7f, 2f)
+            lineTo(17f, 2f)
+            arcTo(2f, 2f, 0f, false, true, 19f, 4f)
+            lineTo(19f, 20f)
+            arcTo(2f, 2f, 0f, false, true, 17f, 22f)
+            lineTo(7f, 22f)
+            arcTo(2f, 2f, 0f, false, true, 5f, 20f)
+            lineTo(5f, 4f)
+            arcTo(2f, 2f, 0f, false, true, 7f, 2f)
+            close()
+            // Upper small tweeter driver (center 12, 7, radius 2)
+            moveTo(14f, 7f)
+            arcTo(2f, 2f, 0f, true, true, 10f, 7f)
+            arcTo(2f, 2f, 0f, true, true, 14f, 7f)
+            close()
+            // Lower large woofer driver (center 12, 15, radius 3.5)
+            moveTo(15.5f, 15f)
+            arcTo(3.5f, 3.5f, 0f, true, true, 8.5f, 15f)
+            arcTo(3.5f, 3.5f, 0f, true, true, 15.5f, 15f)
+            close()
+        }
+    }.build()
+
+    /** WiredEarphones (Audio Output - 3.5mm / USB-C Wired In-Ear Headset) */
+    val WiredEarphones: ImageVector = ImageVector.Builder(
+        name = "PhosphorWiredEarphones",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Left earbud head
+            moveTo(8f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 3f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 8f, 5.5f)
+            close()
+            // Left stem down
+            moveTo(5.5f, 8f)
+            lineTo(5.5f, 11f)
+            // Left wire descending to Y-split
+            arcTo(3f, 3f, 0f, false, false, 8.5f, 14f)
+            lineTo(12f, 16f)
+
+            // Right earbud head
+            moveTo(21f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 16f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 21f, 5.5f)
+            close()
+            // Right stem down
+            moveTo(18.5f, 8f)
+            lineTo(18.5f, 11f)
+            // Right wire descending to Y-split
+            arcTo(3f, 3f, 0f, false, true, 15.5f, 14f)
+            lineTo(12f, 16f)
+
+            // Main descending cable
+            moveTo(12f, 16f)
+            lineTo(12f, 21.5f)
+            // Audio jack collar
+            moveTo(10.5f, 21.5f)
+            lineTo(13.5f, 21.5f)
+        }
+    }.build()
+
+    /** Sun (Light Mode Toggle) - Phosphor Regular */
+    val Sun: ImageVector = ImageVector.Builder(
+        name = "PhosphorSun",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Center solar circle
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(16.5f, 12f)
+            arcTo(4.5f, 4.5f, 0f, false, true, 7.5f, 12f)
+            arcTo(4.5f, 4.5f, 0f, false, true, 16.5f, 12f)
+            close()
+        }
+        // 8 Radial rays
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 1.5f); lineTo(12f, 3.75f)
+            moveTo(12f, 20.25f); lineTo(12f, 22.5f)
+            moveTo(1.5f, 12f); lineTo(3.75f, 12f)
+            moveTo(20.25f, 12f); lineTo(22.5f, 12f)
+            moveTo(4.57f, 4.57f); lineTo(6.16f, 6.16f)
+            moveTo(17.84f, 17.84f); lineTo(19.43f, 19.43f)
+            moveTo(6.16f, 17.84f); lineTo(4.57f, 19.43f)
+            moveTo(19.43f, 4.57f); lineTo(17.84f, 6.16f)
+        }
+    }.build()
+
+    /** Moon (Dark Mode Toggle) - Phosphor Regular */
+    val Moon: ImageVector = ImageVector.Builder(
+        name = "PhosphorMoon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(21.2f, 13.1f)
+            arcTo(9.5f, 9.5f, 0f, true, true, 10.9f, 2.8f)
+            arcTo(8.0f, 8.0f, 0f, false, false, 21.2f, 13.1f)
+            close()
+        }
+    }.build()
+
+    /** HouseFilled (Active Home Navigation) - Phosphor Fill */
+    val HouseFilled: ImageVector = ImageVector.Builder(
+        name = "PhosphorHouseFilled",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.White),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(3f, 10.5f)
+            lineTo(12f, 3f)
+            lineTo(21f, 10.5f)
+            lineTo(21f, 20f)
+            arcTo(1f, 1f, 0f, false, true, 20f, 21f)
+            lineTo(15.5f, 21f)
+            lineTo(15.5f, 14f)
+            arcTo(1f, 1f, 0f, false, false, 14.5f, 13f)
+            lineTo(9.5f, 13f)
+            arcTo(1f, 1f, 0f, false, false, 8.5f, 14f)
+            lineTo(8.5f, 21f)
+            lineTo(4f, 21f)
+            arcTo(1f, 1f, 0f, false, true, 3f, 20f)
+            close()
+        }
+    }.build()
+
+    /** MagnifyingGlassFilled (Active Search Navigation) - Phosphor Fill */
+    val MagnifyingGlassFilled: ImageVector = ImageVector.Builder(
+        name = "PhosphorMagnifyingGlassFilled",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Filled circular lens
+        path(
+            fill = SolidColor(Color.White)
+        ) {
+            moveTo(11f, 18f)
+            arcTo(7f, 7f, 0f, true, true, 18f, 11f)
+            arcTo(7f, 7f, 0f, false, true, 11f, 18f)
+            close()
+        }
+        // Handle
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.5f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(16f, 16f)
+            lineTo(21.5f, 21.5f)
+        }
+    }.build()
+
+    /** BooksFilled (Active Library Navigation) - Phosphor Fill */
+    val BooksFilled: ImageVector = ImageVector.Builder(
+        name = "PhosphorBooksFilled",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.White),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 0.5f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Book 1
+            moveTo(4f, 4f)
+            lineTo(8f, 4f)
+            lineTo(8f, 20f)
+            lineTo(4f, 20f)
+            close()
+            // Book 2
+            moveTo(9.5f, 4f)
+            lineTo(13.5f, 4f)
+            lineTo(13.5f, 20f)
+            lineTo(9.5f, 20f)
+            close()
+            // Slanted Book 3
+            moveTo(15.5f, 4.5f)
+            lineTo(19.5f, 6f)
+            lineTo(14.5f, 20f)
+            lineTo(10.5f, 18.5f)
+            close()
+        }
+    }.build()
+
+    /** PlaylistFilled (Active Playlists Navigation) - Phosphor Fill */
+    val PlaylistFilled: ImageVector = ImageVector.Builder(
+        name = "PhosphorPlaylistFilled",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Horizontal list bars
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.4f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 6f); lineTo(16f, 6f)
+            moveTo(4f, 12f); lineTo(12f, 12f)
+            moveTo(4f, 18f); lineTo(10f, 18f)
+        }
+        // Music note stem & flag
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(18f, 8f)
+            lineTo(18f, 16f)
+            moveTo(18f, 10f)
+            lineTo(21f, 11f)
+        }
+        // Note head (filled circle)
+        path(
+            fill = SolidColor(Color.White)
+        ) {
+            moveTo(18f, 16f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 15.5f, 13.5f)
+            lineTo(18f, 13.5f)
+            close()
+        }
+    }.build()
 }

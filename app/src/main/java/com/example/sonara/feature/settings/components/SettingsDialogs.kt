@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,9 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.sonara.R
+import com.example.sonara.core.ui.haptics.LocalSonaraHaptics
 import com.example.sonara.core.ui.theme.SonaraTheme
 import com.example.sonara.domain.model.AppLanguage
 import com.example.sonara.domain.model.AudioQuality
@@ -49,6 +53,7 @@ fun ThemeModeSelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -59,7 +64,11 @@ fun ThemeModeSelectorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 val options = listOf(
                     ThemeMode.SYSTEM to stringResource(R.string.theme_system),
                     ThemeMode.DARK to stringResource(R.string.theme_dark),
@@ -111,6 +120,7 @@ fun DefaultSearchModeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -121,10 +131,14 @@ fun DefaultSearchModeDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 val options = listOf(
                     SearchMode.SONGS to (stringResource(R.string.search_mode_songs) to "Official music catalog search"),
-                    SearchMode.VIDEOS to (stringResource(R.string.search_mode_videos) to "YouTube video-to-audio search")
+                    SearchMode.VIDEOS to (stringResource(R.string.search_mode_videos) to "Video-to-audio search")
                 )
                 for ((mode, pair) in options) {
                     val (label, desc) = pair
@@ -180,6 +194,7 @@ fun StreamingQualitySelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -190,7 +205,11 @@ fun StreamingQualitySelectorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 for (quality in AudioQuality.values()) {
                     Row(
                         modifier = Modifier
@@ -213,11 +232,6 @@ fun StreamingQualitySelectorDialog(
                                 text = quality.label,
                                 style = typography.body,
                                 color = colors.primaryText
-                            )
-                            Text(
-                                text = quality.description,
-                                style = typography.caption,
-                                color = colors.secondaryText
                             )
                         }
                     }
@@ -244,6 +258,7 @@ fun DownloadQualitySelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -254,7 +269,11 @@ fun DownloadQualitySelectorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 for (quality in AudioQuality.values()) {
                     Row(
                         modifier = Modifier
@@ -307,6 +326,7 @@ fun VideoQualitySelectorDialog(
     val dimensions = SonaraTheme.dimensions
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -317,7 +337,11 @@ fun VideoQualitySelectorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 VideoQuality.defaultQualityTiers.forEach { quality ->
                     Row(
                         modifier = Modifier
@@ -355,9 +379,11 @@ fun ClearDownloadsConfirmationDialog(
 ) {
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
+    val haptics = LocalSonaraHaptics.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -377,6 +403,7 @@ fun ClearDownloadsConfirmationDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    haptics.performConfirm()
                     onConfirm()
                     onDismiss()
                 }
@@ -399,9 +426,11 @@ fun ClearHistoryConfirmationDialog(
 ) {
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
+    val haptics = LocalSonaraHaptics.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -421,6 +450,7 @@ fun ClearHistoryConfirmationDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    haptics.performConfirm()
                     onConfirm()
                     onDismiss()
                 }
@@ -443,9 +473,11 @@ fun ResetSettingsConfirmationDialog(
 ) {
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
+    val haptics = LocalSonaraHaptics.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -465,6 +497,7 @@ fun ResetSettingsConfirmationDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    haptics.performConfirm()
                     onConfirm()
                     onDismiss()
                 }
@@ -489,6 +522,7 @@ fun AppInfoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -499,7 +533,11 @@ fun AppInfoDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = stringResource(R.string.dialog_app_info_subtitle),
                     style = typography.display,
@@ -532,12 +570,15 @@ fun AppLanguageSelectorDialog(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
+    val configuration = LocalConfiguration.current
+    val maxListHeight = (configuration.screenHeightDp.dp - 140.dp).coerceIn(160.dp, 400.dp)
 
     val nationalLanguages = remember { AppLanguage.nationalLanguages() }
     val internationalLanguages = remember { AppLanguage.internationalLanguages() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -551,7 +592,7 @@ fun AppLanguageSelectorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(400.dp)
+                    .heightIn(max = maxListHeight)
                     .verticalScroll(rememberScrollState())
             ) {
                 // System Default Option
@@ -729,6 +770,8 @@ fun EqualizerSettingsDialog(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
+    val configuration = LocalConfiguration.current
+    val maxContentHeight = (configuration.screenHeightDp.dp - 120.dp).coerceAtLeast(180.dp)
 
     val bandLabels = remember {
         listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
@@ -736,6 +779,7 @@ fun EqualizerSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 520.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -766,6 +810,7 @@ fun EqualizerSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = maxContentHeight)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
             ) {
@@ -861,6 +906,7 @@ fun DownloadFormatSelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 480.dp),
         containerColor = colors.surface,
         shape = RoundedCornerShape(12.dp),
         title = {
@@ -871,7 +917,11 @@ fun DownloadFormatSelectorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 val formats = listOf(
                     DownloadFileFormat.AUTO to ("Original / Auto" to "Best available audio format"),
                     DownloadFileFormat.WEBM to ("WebM Audio (.webm)" to "Opus audio"),

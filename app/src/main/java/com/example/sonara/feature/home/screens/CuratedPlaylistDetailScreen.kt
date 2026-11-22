@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,8 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +76,9 @@ fun CuratedPlaylistDetailScreen(
     onToggleLike: (Track, Boolean) -> Unit,
     isLiked: (String) -> Boolean,
     modifier: Modifier = Modifier,
-    onTrackLongClick: (Track, List<Track>) -> Unit = { _, _ -> }
+    onTrackLongClick: (Track, List<Track>) -> Unit = { _, _ -> },
+    isOffline: Boolean = false,
+    isDownloaded: (String) -> Boolean = { false }
 ) {
     BackHandler(onBack = onBack)
 
@@ -78,16 +86,32 @@ fun CuratedPlaylistDetailScreen(
     val typography = SonaraTheme.typography
     val dimensions = SonaraTheme.dimensions
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val handlePlay: (Track, List<Track>) -> Unit = { targetTrack, trackList ->
+        if (isOffline && !isDownloaded(targetTrack.id)) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Playback requires network connection.")
+            }
+        } else {
+            onPlayTrackWithContext(targetTrack, trackList)
+        }
+    }
+
     val localArtwork = getCuratedPlaylistArtwork(playlist.id, playlist.name)
     val artworkModel: Any? = localArtwork ?: playlist.coverImage.takeIf { !it.isNullOrBlank() }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            bottom = dimensions.space2Xl
-        ),
-        verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                bottom = dimensions.space2Xl
+            ),
+            verticalArrangement = Arrangement.spacedBy(dimensions.spaceMd)
+        ) {
         // Top navigation bar
         item(key = "playlist-header-nav") {
             Row(
@@ -122,93 +146,169 @@ fun CuratedPlaylistDetailScreen(
             }
         }
 
-        // Large Playlist Cover Header with Soft Gradient Dissolve
-        item(key = "playlist-large-header") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                    .background(colors.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (artworkModel != null) {
-                    AsyncImage(
-                        model = artworkModel,
-                        contentDescription = "${playlist.name} banner artwork",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    GlyphFallback(glyph = "≋", tint = colors.secondaryText, fontSize = 48.sp)
-                }
-
-                // Smooth dissolve gradient into theme background
-                Box(
+        if (isLandscape) {
+            // ── Landscape Compact Playlist Hero Row ──────────────────────────────────────────
+            item(key = "playlist-landscape-hero") {
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.35f to Color.Transparent,
-                                    0.75f to colors.background.copy(alpha = 0.65f),
-                                    1.0f to colors.background
-                                )
+                        .fillMaxWidth()
+                        .padding(horizontal = dimensions.spaceLg, vertical = dimensions.spaceSm),
+                    horizontalArrangement = Arrangement.spacedBy(dimensions.spaceLg),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left: Compact Artwork Card (130dp square)
+                    Box(
+                        modifier = Modifier
+                            .size(130.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (artworkModel != null) {
+                            AsyncImage(
+                                model = artworkModel,
+                                contentDescription = "${playlist.name} artwork",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                        } else {
+                            GlyphFallback(glyph = "≋", tint = colors.secondaryText, fontSize = 48.sp)
+                        }
+                    }
+
+                    // Right: Title, Description, Count & Play All
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
+                    ) {
+                        Text(
+                            text = playlist.name,
+                            style = typography.display.copy(fontSize = 28.sp),
+                            color = colors.primaryText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                )
-            }
-        }
 
-        // Editorial Metadata & Actions (Playlist Title, Description, Track Count, Play All)
-        item(key = "playlist-metadata") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dimensions.spaceLg),
-                verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
-            ) {
-                // Title (Dominant)
-                Text(
-                    text = playlist.name,
-                    style = typography.display,
-                    color = colors.primaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                // Editorial description
-                if (playlist.description.isNotBlank()) {
-                    Text(
-                        text = playlist.description,
-                        style = typography.secondaryBody,
-                        color = colors.secondaryText
-                    )
-                }
-
-                // Track Count & Play All button
-                if (detailModule is HomeModule.Ready && detailModule.value.tracks.isNotEmpty()) {
-                    val tracks = detailModule.value.tracks
-                    Text(
-                        text = stringResource(R.string.playlist_tracks_count, tracks.size),
-                        style = typography.caption,
-                        color = colors.secondaryText
-                    )
-                    Spacer(modifier = Modifier.height(dimensions.spaceXs))
-                    SonaraButton(
-                        text = "Play All",
-                        onClick = { onPlayTrackWithContext(tracks.first(), tracks) },
-                        variant = SonaraButtonVariant.Primary,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = PhosphorIcons.Play,
-                                contentDescription = null,
-                                tint = colors.onAccent,
-                                modifier = Modifier.size(16.dp)
+                        if (playlist.description.isNotBlank()) {
+                            Text(
+                                text = playlist.description,
+                                style = typography.secondaryBody,
+                                color = colors.secondaryText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        if (detailModule is HomeModule.Ready && detailModule.value.tracks.isNotEmpty()) {
+                            val tracks = detailModule.value.tracks
+                            Text(
+                                text = stringResource(R.string.playlist_tracks_count, tracks.size),
+                                style = typography.caption,
+                                color = colors.secondaryText
+                            )
+                            Spacer(modifier = Modifier.height(dimensions.spaceXs))
+                            SonaraButton(
+                                text = "Play All",
+                                onClick = { handlePlay(tracks.first(), tracks) },
+                                variant = SonaraButtonVariant.Primary,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Play,
+                                        contentDescription = null,
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Large Playlist Cover Header with Soft Gradient Dissolve (Portrait)
+            item(key = "playlist-large-header") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                        .background(colors.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (artworkModel != null) {
+                        AsyncImage(
+                            model = artworkModel,
+                            contentDescription = "${playlist.name} banner artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        GlyphFallback(glyph = "≋", tint = colors.secondaryText, fontSize = 48.sp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.35f to Color.Transparent,
+                                        0.75f to colors.background.copy(alpha = 0.65f),
+                                        1.0f to colors.background
+                                    )
+                                )
+                            )
                     )
+                }
+            }
+
+            // Editorial Metadata & Actions (Portrait)
+            item(key = "playlist-metadata") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = dimensions.spaceLg),
+                    verticalArrangement = Arrangement.spacedBy(dimensions.spaceSm)
+                ) {
+                    Text(
+                        text = playlist.name,
+                        style = typography.display,
+                        color = colors.primaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (playlist.description.isNotBlank()) {
+                        Text(
+                            text = playlist.description,
+                            style = typography.secondaryBody,
+                            color = colors.secondaryText
+                        )
+                    }
+
+                    if (detailModule is HomeModule.Ready && detailModule.value.tracks.isNotEmpty()) {
+                        val tracks = detailModule.value.tracks
+                        Text(
+                            text = stringResource(R.string.playlist_tracks_count, tracks.size),
+                            style = typography.caption,
+                            color = colors.secondaryText
+                        )
+                        Spacer(modifier = Modifier.height(dimensions.spaceXs))
+                        SonaraButton(
+                            text = "Play All",
+                            onClick = { handlePlay(tracks.first(), tracks) },
+                            variant = SonaraButtonVariant.Primary,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = PhosphorIcons.Play,
+                                    contentDescription = null,
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -263,7 +363,7 @@ fun CuratedPlaylistDetailScreen(
                             TrackRow(
                                 track = track,
                                 isLiked = isLiked(track.id),
-                                 onPlay = { onPlayTrackWithContext(track, tracks) },
+                                onPlay = { handlePlay(track, tracks) },
                                 onLongClick = { onTrackLongClick(track, tracks) },
                                 onToggleLike = { liked -> onToggleLike(track, liked) }
                             )
@@ -283,5 +383,13 @@ fun CuratedPlaylistDetailScreen(
                 }
             }
         }
+    }
+
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = dimensions.spaceLg)
+    )
     }
 }

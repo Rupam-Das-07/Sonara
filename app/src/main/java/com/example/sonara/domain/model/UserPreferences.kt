@@ -21,7 +21,15 @@ enum class ColorPalette {
     LAVENDER,
     MIDNIGHT,
     AMOLED_BLACK,
-    DYNAMIC_WALLPAPER;
+    DYNAMIC_WALLPAPER,
+    PEACH_SUNSET,
+    BURGUNDY,
+    ARCTIC_TEAL,
+    MOCHA,
+    GOLDEN_HOUR,
+    CHERRY_COLA,
+    CITRUS_GROVE,
+    AURORA_BOREALIS;
 
     companion object {
         fun fromName(name: String?): ColorPalette {
@@ -88,5 +96,8 @@ data class UserPreferences(
     val equalizerBandGains: List<Int> = listOf(0, 0, 0, 0, 0), // millibels, 5 bands (0..4)
     val stopMusicOnTaskClear: Boolean = false,
     val downloadFileFormat: DownloadFileFormat = DownloadFileFormat.AUTO,
-    val downloadLocationMode: DownloadLocationMode = DownloadLocationMode.APP_PRIVATE
+    val downloadLocationMode: DownloadLocationMode = DownloadLocationMode.APP_PRIVATE,
+
+    // ─── Phase 3 additions (Haptics) ──────────────────────────────────────────
+    val hapticFeedbackEnabled: Boolean = true
 )

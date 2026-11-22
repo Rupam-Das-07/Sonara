@@ -248,6 +248,20 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
+            val profileViewModel: com.example.sonara.feature.profile.ProfileViewModel = viewModel(
+                factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        com.example.sonara.feature.profile.ProfileViewModel(
+                            appContainer.profileIdentityRepository,
+                            appContainer.libraryRepository,
+                            appContainer.playlistRepository,
+                            appContainer.downloadRepository,
+                            appContainer.historyRepository
+                        ) as T
+                }
+            )
+
             val importViewModel: ImportViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
@@ -276,6 +290,7 @@ class MainActivity : ComponentActivity() {
                     settingsViewModel = settingsViewModel,
                     backendClient = appContainer.backendClient,
                     importViewModel = importViewModel,
+                    profileViewModel = profileViewModel,
                     themeMode = userPreferences.themeMode,
                     selectedPalette = userPreferences.selectedPalette,
                     openExpandedPlayerTrigger = expandPlayerTrigger,

@@ -47,6 +47,22 @@
     <string name="palette_dynamic_wallpaper_desc">Material You colours derived from your device wallpaper.</string>
     <string name="palette_dynamic_wallpaper_unsupported">Requires Android 12+ (defaults to Sonara Classic)</string>
     <string name="palette_dynamic_wallpaper_monet_active">Monet Active</string>
+    <string name="palette_peach_sunset">Peach Sunset</string>
+    <string name="palette_peach_sunset_desc">Warm peach, coral, and cream</string>
+    <string name="palette_burgundy">Burgundy</string>
+    <string name="palette_burgundy_desc">Regal wine and plum with muted gold</string>
+    <string name="palette_arctic_teal">Arctic Teal</string>
+    <string name="palette_arctic_teal_desc">Glacial fjord teal, aqua, and mint</string>
+    <string name="palette_mocha">Mocha</string>
+    <string name="palette_mocha_desc">Roasted coffee, sand, and caramel latte</string>
+    <string name="palette_golden_hour">Golden Hour</string>
+    <string name="palette_golden_hour_desc">Radiant sunset gold, amber, and honey</string>
+    <string name="palette_cherry_cola">Cherry Cola</string>
+    <string name="palette_cherry_cola_desc">Fizzy maraschino cherry and dark cola</string>
+    <string name="palette_citrus_grove">Citrus Grove</string>
+    <string name="palette_citrus_grove_desc">Zesty electric lime and Mediterranean olive</string>
+    <string name="palette_aurora_borealis">Aurora Borealis</string>
+    <string name="palette_aurora_borealis_desc">Polar emerald, mystic teal, and violet glow</string>
     <string name="language_system_default">System Default</string>
 
     <string name="setting_app_language">App Language</string>
@@ -54,6 +70,9 @@
 
     <string name="setting_reduce_motion">Reduce Theme Animations</string>
     <string name="setting_reduce_motion_desc">Reduce the animated theme transition</string>
+
+    <string name="setting_haptic_feedback">Haptic feedback</string>
+    <string name="setting_haptic_feedback_desc">Vibrate on playback controls and key interactions</string>
 
     <string name="setting_streaming_quality">Streaming Quality</string>
     <string name="setting_default_video_quality">Default Video Quality</string>
@@ -157,7 +176,7 @@
     <string name="search_no_songs_title">No Songs Found</string>
     <string name="search_no_songs_message">No matching official songs found for \"%1$s\". Check the Videos tab or try a different term.</string>
     <string name="search_no_videos_title">No Videos Found</string>
-    <string name="search_no_videos_message">No matching YouTube videos found for \"%1$s\". Check the Songs tab or try a different term.</string>
+    <string name="search_no_videos_message">No matching videos found for \"%1$s\". Check the Songs tab or try a different term.</string>
 
     <!-- Home Screen -->
     <string name="home_quick_picks">Quick Picks</string>
@@ -231,7 +250,7 @@
     <!-- Spotify Playlist Import -->
     <string name="import_title">Import Playlist</string>
     <string name="import_button">Import</string>
-    <string name="import_select_file">Select Spotify Export</string>
+    <string name="import_select_file">Select Playlist Export</string>
     <string name="import_select_file_desc">Select an Exportify CSV file to import your playlist into Sonara.</string>
     <string name="import_parsing">Reading export file…</string>
     <string name="import_matching">Matching songs (%1$d/%2$d)…</string>
@@ -248,7 +267,7 @@
     <string name="import_duplicates_merged">%1$d duplicate songs merged</string>
     <string name="import_persisting">Creating playlist…</string>
     <string name="import_playlist_name_label">Playlist Name</string>
-    <string name="import_reason_no_candidates">No match found on YouTube Music</string>
+    <string name="import_reason_no_candidates">No match found</string>
     <string name="import_reason_below_threshold">Low match confidence</string>
     <string name="import_reason_local_file">Local file (not available for streaming)</string>
     <string name="import_reason_episode">Podcast episode</string>
@@ -275,7 +294,10 @@
     <string name="action_downloaded">Downloaded</string>
     <string name="action_downloading">Downloading…</string>
     <!-- Source Attribution Badges -->
-    <string name="source_soundcloud">SoundCloud</string>
-    <string name="source_youtube_music">YouTube Music</string>
-    <string name="download_unsupported_soundcloud">Offline downloading is not supported for SoundCloud tracks</string>
+    <string name="download_unsupported_soundcloud">Offline downloading is not supported for this track</string>
+    <string name="playback_quality_unavailable">Quality unavailable</string>
+    <string name="playback_technical_format">%1$s %2$d Kbps</string>
+    <string name="home_because_you_listen_to">Because You Listen To</string>
+    <string name="home_bylt_empty_title">No songs to show</string>
+    <string name="home_bylt_empty_message">Listen to any song to get ideas.</string>
 </resources>

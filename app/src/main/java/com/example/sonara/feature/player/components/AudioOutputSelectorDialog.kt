@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +44,7 @@ import com.example.sonara.core.ui.theme.SonaraTheme
 import com.example.sonara.domain.model.AudioDeviceType
 import com.example.sonara.domain.model.AudioOutputDevice
 import com.example.sonara.domain.model.AudioOutputState
+import com.example.sonara.domain.model.AudioOutputVisualCategory
 
 /**
  * Native contextual dialog for inspecting and switching live Android audio output routes.
@@ -61,6 +65,8 @@ fun AudioOutputSelectorDialog(
     val colors = SonaraTheme.colors
     val typography = SonaraTheme.typography
     val isDark = colors.isDark
+    val configuration = LocalConfiguration.current
+    val maxListHeight = (configuration.screenHeightDp.dp - 180.dp).coerceIn(120.dp, 360.dp)
 
     val dialogBg = colors.surface
     val dialogBorder = colors.divider
@@ -70,6 +76,7 @@ fun AudioOutputSelectorDialog(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = 480.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(dialogBg)
@@ -97,7 +104,7 @@ fun AudioOutputSelectorDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = getDeviceIcon(state.activeDevice.type),
+                                imageVector = getDeviceIcon(state.activeDevice),
                                 contentDescription = null,
                                 tint = colors.accent,
                                 modifier = Modifier.size(18.dp)
@@ -113,10 +120,7 @@ fun AudioOutputSelectorDialog(
                                 color = colors.primaryText
                             )
                             Text(
-                                text = stringResource(
-                                    R.string.audio_output_current_output,
-                                    getLocalizedDeviceName(state.activeDevice)
-                                ),
+                                text = getLocalizedDeviceName(state.activeDevice),
                                 style = typography.caption.copy(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Normal
@@ -134,7 +138,9 @@ fun AudioOutputSelectorDialog(
                 // Available Output Devices List
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxListHeight)
                 ) {
                     items(state.availableDevices, key = { "${it.id}_${it.type}" }) { device ->
                         AudioOutputDeviceRow(
@@ -184,8 +190,7 @@ private fun AudioOutputDeviceRow(
     }
     val rowBorder = when {
         isSelected -> colors.accent.copy(alpha = 0.50f)
-        isDark -> Color.White.copy(alpha = 0.06f)
-        else -> Color.Black.copy(alpha = 0.05f)
+        else -> colors.divider.copy(alpha = if (isDark) 0.5f else 0.35f)
     }
 
     Row(
@@ -210,7 +215,7 @@ private fun AudioOutputDeviceRow(
         ) {
             // Device Type Icon
             Icon(
-                imageVector = getDeviceIcon(device.type),
+                imageVector = getDeviceIcon(device),
                 contentDescription = null,
                 tint = if (isSelected) colors.accent else colors.secondaryText,
                 modifier = Modifier.size(20.dp)
@@ -270,6 +275,22 @@ private fun AudioOutputDeviceRow(
 }
 
 /**
+ * Returns the appropriate Phosphor icon for a given audio device based on full
+ * hardware and model classification hierarchy.
+ */
+fun getDeviceIcon(device: AudioOutputDevice): ImageVector {
+    return when (device.visualCategory) {
+        AudioOutputVisualCategory.SOUNDBAR -> PhosphorIcons.Soundbar
+        AudioOutputVisualCategory.SPEAKER -> PhosphorIcons.SpeakerBox
+        AudioOutputVisualCategory.HEADPHONES -> PhosphorIcons.Headphones
+        AudioOutputVisualCategory.EARBUDS -> PhosphorIcons.Earbuds
+        AudioOutputVisualCategory.WIRED_EARPHONES -> PhosphorIcons.WiredEarphones
+        AudioOutputVisualCategory.PHONE_SPEAKER -> PhosphorIcons.DeviceMobile
+        AudioOutputVisualCategory.GENERIC -> PhosphorIcons.SpeakerHigh
+    }
+}
+
+/**
  * Returns the appropriate Phosphor icon for a given audio device hardware type.
  */
 fun getDeviceIcon(type: AudioDeviceType): ImageVector {
@@ -277,9 +298,9 @@ fun getDeviceIcon(type: AudioDeviceType): ImageVector {
         AudioDeviceType.PHONE_SPEAKER -> PhosphorIcons.DeviceMobile
         AudioDeviceType.BLUETOOTH_HEADPHONES -> PhosphorIcons.Headphones
         AudioDeviceType.BLUETOOTH_TWS -> PhosphorIcons.Earbuds
-        AudioDeviceType.BLUETOOTH_SPEAKER -> PhosphorIcons.SpeakerHigh
-        AudioDeviceType.WIRED_HEADPHONES -> PhosphorIcons.Headphones
-        AudioDeviceType.USB_AUDIO -> PhosphorIcons.Headphones
+        AudioDeviceType.BLUETOOTH_SPEAKER -> PhosphorIcons.SpeakerBox
+        AudioDeviceType.WIRED_HEADPHONES -> PhosphorIcons.WiredEarphones
+        AudioDeviceType.USB_AUDIO -> PhosphorIcons.WiredEarphones
         AudioDeviceType.OTHER -> PhosphorIcons.SpeakerHigh
     }
 }

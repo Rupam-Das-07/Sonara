@@ -42,4 +42,6 @@ function slugify(value) {
     .replace(/^-+|-+$/g, '');
 }
 
-module.exports = { nameKey, slugify };
+const BROWSE_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
+
+module.exports = { nameKey, slugify, BROWSE_ID_RE };

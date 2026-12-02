@@ -6,6 +6,10 @@ const {
   getFeaturedArtists,
   resolveArtistImage,
 } = require('../discovery/featuredArtistsService');
+const {
+  getPopularArtists,
+  ArtistSearchUpstreamError,
+} = require('../discovery/artistSearchService');
 const { getAdjacency } = require('../discovery/artistAdjacencyMap');
 const { getDefinitionsForArtist } = require('../discovery/PlaylistDefinitions');
 const asyncHandler = require('../middleware/asyncHandler');
@@ -44,6 +48,18 @@ router.get('/image', asyncHandler(async (req, res) => {
   }
   const imageUrl = await resolveArtistImage(name);
   return res.json({ imageUrl });
+}));
+
+router.get('/popular', asyncHandler(async (req, res) => {
+  try {
+    const result = await getPopularArtists(req.query.revalidateEmpty === 'true');
+    res.json(result);
+  } catch (err) {
+    if (err instanceof ArtistSearchUpstreamError) {
+      return res.status(err.statusCode || 502).json({ error: err.message });
+    }
+    throw err;
+  }
 }));
 
 router.get('/:browseId', asyncHandler(async (req, res, next) => {

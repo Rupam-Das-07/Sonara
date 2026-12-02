@@ -461,6 +461,10 @@ module.exports = {
   CORE_ANCHORS,
   FEATURED_ARTISTS,
   isTrustedArtistImageUrl,
+  extractCandidateImage,
+  ENTITY_BLACKLIST,
+  FAN_PARODY_RE,
+  BROWSE_ID_RE,
   _clearArtistImageCache: () => {
     _artistImageCache.clear();
     _artistImageFlights.clear();
